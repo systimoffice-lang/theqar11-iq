@@ -1,0 +1,171 @@
+export type RequestStatus = 'قيد المراجعة' | 'قيد التدقيق' | 'مقبول' | 'مرفوض' | 'مكتمل';
+
+export const REQUEST_STATUSES: RequestStatus[] = [
+  'قيد المراجعة',
+  'قيد التدقيق',
+  'مقبول',
+  'مرفوض',
+  'مكتمل',
+];
+
+export type FieldType = 'text' | 'tel' | 'textarea' | 'number' | 'date' | 'select';
+
+export interface ServiceField {
+  key: string;
+  name: string;
+  type: FieldType;
+  required: boolean;
+  placeholder?: string;
+  options?: string[];
+}
+
+export interface PortalService {
+  id: string;
+  title: string;
+  desc: string;
+  iconName: string;
+  sheetName?: string;
+  fields: ServiceField[];
+  active: boolean;
+  order: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AdminProfile {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: 'super_admin' | 'admin';
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CitizenProfile {
+  uid: string;
+  phone: string;
+  fullName: string;
+  motherName: string;
+  address: string;
+  occupation: string;
+  education: string;
+  notes: string;
+  status: 'فعال' | 'موقوف';
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PortalRequest {
+  id: string;
+  requestCode: string;
+  serviceId: string;
+  serviceTitle: string;
+  applicantName: string;
+  phone: string;
+  citizenUid: string | null;
+  fields: Record<string, string>;
+  status: RequestStatus;
+  adminNotes: string;
+  trackerId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RequestTrackerResult {
+  requestId: string;
+  requestCode: string;
+  serviceId: string;
+  serviceTitle: string;
+  status: RequestStatus;
+  createdAt: string;
+  updatedAt: string;
+  source: 'firebase' | 'sheets';
+}
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  body: string;
+  date: string;
+  image: string;
+  ticker: boolean;
+  published: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PortalSection {
+  id: string;
+  title: string;
+  description: string;
+  items: string[];
+  order: number;
+  published: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PortalSettingsPublic {
+  title: string;
+  subtitle: string;
+  regionLabel: string;
+  heroEyebrow: string;
+  heroDescription: string;
+  requestPrefix: string;
+  sheetsInquiryEnabled: boolean;
+  updatedAt?: string;
+}
+
+export interface PortalSettingsIntegration extends PortalSettingsPublic {
+  sheetsEndpointUrl: string;
+}
+
+export type InquiryType = 'sheets_phone' | 'firebase_phone' | 'request_code';
+
+export interface PortalInquiry {
+  id: string;
+  title: string;
+  description: string;
+  type: InquiryType;
+  iconName: string;
+  spreadsheetId?: string;
+  sheetName?: string;
+  shortageColumn?: string;
+  appsScriptUrl?: string;
+  active: boolean;
+  order: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface InquiryRecord {
+  id: string;
+  inquiryId: string;
+  fullName: string;
+  phone: string;
+  motherName: string;
+  address: string;
+  shortage: string;
+  education?: string;
+  maritalStatus?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CitizenSheetLookupResult {
+  inquiryId: string;
+  inquiryTitle: string;
+  fullName: string;
+  phone: string;
+  motherName: string;
+  address: string;
+  shortage: string;
+  hasShortage: boolean;
+  education?: string;
+  maritalStatus?: string;
+  serialNumber?: string;
+  source: 'sheets' | 'firebase';
+}
+

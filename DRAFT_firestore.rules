@@ -1,0 +1,421 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'systimoffice@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner()
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+        );
+    }
+
+    function isActiveCitizen() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/citizens/$(request.auth.uid))
+        && get(/databases/$(database)/documents/citizens/$(request.auth.uid)).data.status == 'فعال';
+    }
+
+    function isValidStatus(status) {
+      return status in ['قيد المراجعة', 'قيد التدقيق', 'مقبول', 'مرفوض', 'مكتمل'];
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.role in ['super_admin', 'admin']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCitizen(data) {
+      return data.keys().hasAll(['uid', 'phone', 'fullName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
+        && (!('motherName' in data) || (data.motherName is string && data.motherName.size() <= 150))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 120))
+        && (!('education' in data) || (data.education is string && data.education.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.status in ['فعال', 'موقوف']
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll(['id', 'title', 'desc', 'fields', 'active', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'desc', 'iconName', 'sheetName', 'fields', 'active', 'order', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
+        && data.desc is string && data.desc.size() <= 500
+        && (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 40))
+        && (!('sheetName' in data) || (data.sheetName is string && data.sheetName.size() <= 120))
+        && data.fields is list && data.fields.size() <= 25 && (data.fields.size() == 0 || data.fields[0] is map)
+        && data.active is bool
+        && data.order is number
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequest(data) {
+      return data.keys().hasAll(['requestCode', 'serviceId', 'serviceTitle', 'applicantName', 'phone', 'fields', 'status', 'trackerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['requestCode', 'serviceId', 'serviceTitle', 'applicantName', 'phone', 'citizenUid', 'fields', 'status', 'adminNotes', 'trackerId', 'createdAt', 'updatedAt'])
+        && data.requestCode is string && data.requestCode.size() >= 5 && data.requestCode.size() <= 32 && data.requestCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.serviceId)
+        && data.serviceTitle is string && data.serviceTitle.size() >= 2 && data.serviceTitle.size() <= 150
+        && data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 150
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
+        && (!('citizenUid' in data) || data.citizenUid == null || isValidId(data.citizenUid))
+        && data.fields is map && data.fields.keys().size() <= 30
+        && isValidStatus(data.status)
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000))
+        && isValidId(data.trackerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequestTracker(data) {
+      return data.keys().hasAll(['requestId', 'requestCode', 'serviceId', 'serviceTitle', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['requestId', 'requestCode', 'serviceId', 'serviceTitle', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.requestId)
+        && data.requestCode is string && data.requestCode.size() >= 5 && data.requestCode.size() <= 32 && data.requestCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.serviceId)
+        && data.serviceTitle is string && data.serviceTitle.size() >= 2 && data.serviceTitle.size() <= 150
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortalSetting(data) {
+      return data.keys().hasAll(['title', 'subtitle', 'requestPrefix', 'sheetsInquiryEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
+        && data.subtitle is string && data.subtitle.size() <= 200
+        && (!('regionLabel' in data) || (data.regionLabel is string && data.regionLabel.size() <= 120))
+        && (!('heroEyebrow' in data) || (data.heroEyebrow is string && data.heroEyebrow.size() <= 120))
+        && (!('heroDescription' in data) || (data.heroDescription is string && data.heroDescription.size() <= 500))
+        && data.requestPrefix is string && data.requestPrefix.size() >= 2 && data.requestPrefix.size() <= 8 && data.requestPrefix.matches('^[A-Z0-9]+$')
+        && data.sheetsInquiryEnabled is bool
+        && (!('sheetsEndpointUrl' in data) || (data.sheetsEndpointUrl is string && data.sheetsEndpointUrl.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNewsItem(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'date', 'ticker', 'published', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'body', 'date', 'image', 'ticker', 'published', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
+        && data.body is string && data.body.size() <= 5000
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 40
+        && (!('image' in data) || (data.image is string && data.image.size() <= 1000))
+        && data.ticker is bool
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSection(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'items', 'order', 'published', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'items', 'order', 'published', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
+        && data.description is string && data.description.size() <= 1000
+        && data.items is list && data.items.size() <= 20 && (data.items.size() == 0 || data.items[0] is string)
+        && data.order is number
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'type', 'active', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'type', 'iconName', 'spreadsheetId', 'sheetName', 'shortageColumn', 'appsScriptUrl', 'active', 'order', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 500
+        && data.type in ['sheets_phone', 'firebase_phone', 'request_code']
+        && (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 40))
+        && (!('spreadsheetId' in data) || (data.spreadsheetId is string && data.spreadsheetId.size() <= 128))
+        && (!('sheetName' in data) || (data.sheetName is string && data.sheetName.size() <= 120))
+        && (!('shortageColumn' in data) || (data.shortageColumn is string && data.shortageColumn.size() <= 120))
+        && (!('appsScriptUrl' in data) || (data.appsScriptUrl is string && data.appsScriptUrl.size() <= 500))
+        && data.active is bool
+        && data.order is number
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInquiryRecord(data) {
+      return data.keys().hasAll(['id', 'inquiryId', 'fullName', 'phone', 'motherName', 'address', 'shortage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'inquiryId', 'fullName', 'phone', 'motherName', 'address', 'shortage', 'education', 'maritalStatus', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.inquiryId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
+        && data.motherName is string && data.motherName.size() <= 150
+        && data.address is string && data.address.size() <= 300
+        && data.shortage is string && data.shortage.size() <= 1000
+        && (!('education' in data) || (data.education is string && data.education.size() <= 120))
+        && (!('maritalStatus' in data) || (data.maritalStatus is string && data.maritalStatus.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    // Admins: Self-promotion is strictly forbidden.
+    // Only Cloud Functions (Admin SDK) or the verified bootstrapped owner can write.
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isSignedIn() && request.auth.uid == adminId));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId)
+        && isBootstrappedOwner()
+        && isValidAdmin(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(adminId)
+        && isBootstrappedOwner()
+        && isValidAdmin(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(adminId) && isBootstrappedOwner() && adminId != request.auth.uid;
+    }
+
+    // Citizens: PII isolated strictly to owning citizen (get only) or admins.
+    match /citizens/{citizenId} {
+      allow get: if isValidId(citizenId) && ((isSignedIn() && request.auth.uid == citizenId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(citizenId)
+        && isAdmin()
+        && isValidCitizen(incoming())
+        && incoming().uid == citizenId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(citizenId)
+        && isAdmin()
+        && isValidCitizen(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'updatedAt']);
+      allow delete: if isValidId(citizenId) && isAdmin();
+    }
+
+    // Services: Public read for active services, admin full CRUD.
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(serviceId)
+        && isAdmin()
+        && isValidService(incoming())
+        && incoming().id == serviceId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(serviceId)
+        && isAdmin()
+        && isValidService(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'desc', 'iconName', 'sheetName', 'fields', 'active', 'order', 'updatedAt']);
+      allow delete: if isValidId(serviceId) && isAdmin();
+    }
+
+    // Requests: Public/citizen create with strict validation; reads strictly restricted to owner or admin.
+    match /requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
+      allow list: if isAdmin()
+        || (isActiveCitizen() && existing().citizenUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isValidRequest(incoming())
+        && incoming().status == 'قيد المراجعة'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+        && (
+          (request.auth == null && (!('citizenUid' in incoming()) || incoming().citizenUid == null))
+          || (request.auth != null && (!('citizenUid' in incoming()) || incoming().citizenUid == null || incoming().citizenUid == request.auth.uid))
+        )
+        && (
+          (exists(/databases/$(database)/documents/services/$(incoming().serviceId))
+            && get(/databases/$(database)/documents/services/$(incoming().serviceId)).data.active == true)
+          || incoming().serviceId in ['medical-assistance', 'humanitarian-assistance', 'livelihood-support', 'citizen-profile', 'review']
+        )
+        && existsAfter(/databases/$(database)/documents/request_trackers/$(incoming().trackerId));
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidRequest(incoming())
+        && incoming().requestCode == existing().requestCode
+        && incoming().serviceId == existing().serviceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'citizenUid', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Request Trackers: Zero-PII public get by exact SHA-256 hash ID, listing strictly forbidden.
+    match /request_trackers/{trackerId} {
+      allow get: if isValidId(trackerId);
+      allow list: if false;
+      allow create: if isValidId(trackerId)
+        && isValidRequestTracker(incoming())
+        && incoming().status == 'قيد المراجعة'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/requests/$(incoming().requestId));
+      allow update: if isValidId(trackerId)
+        && isAdmin()
+        && isValidRequestTracker(incoming())
+        && incoming().requestId == existing().requestId
+        && incoming().requestCode == existing().requestCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(trackerId) && isAdmin();
+    }
+
+    // Portal Settings: 'public' doc readable by all; 'integration' and others admin-only.
+    match /portal_settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'public' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId)
+        && isAdmin()
+        && isValidPortalSetting(incoming())
+        && incoming().updatedAt == request.time
+        && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '');
+      allow update: if isValidId(settingId)
+        && isAdmin()
+        && isValidPortalSetting(incoming())
+        && incoming().updatedAt == request.time
+        && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '');
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // News: Published articles readable by public, admin full CRUD.
+    match /news/{newsId} {
+      allow get: if isValidId(newsId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isValidId(newsId)
+        && isAdmin()
+        && isValidNewsItem(incoming())
+        && incoming().id == newsId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(newsId)
+        && isAdmin()
+        && isValidNewsItem(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'date', 'image', 'ticker', 'published', 'updatedAt']);
+      allow delete: if isValidId(newsId) && isAdmin();
+    }
+
+    // Sections: Published sections readable by public, admin full CRUD.
+    match /sections/{sectionId} {
+      allow get: if isValidId(sectionId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isValidId(sectionId)
+        && isAdmin()
+        && isValidSection(incoming())
+        && incoming().id == sectionId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(sectionId)
+        && isAdmin()
+        && isValidSection(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'items', 'order', 'published', 'updatedAt']);
+      allow delete: if isValidId(sectionId) && isAdmin();
+    }
+
+    // Inquiries: Active inquiry types readable by public; admin full CRUD.
+    match /inquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(inquiryId)
+        && isAdmin()
+        && isValidInquiry(incoming())
+        && incoming().id == inquiryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inquiryId)
+        && isAdmin()
+        && isValidInquiry(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'type', 'iconName', 'spreadsheetId', 'sheetName', 'shortageColumn', 'appsScriptUrl', 'active', 'order', 'updatedAt']);
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // Inquiry Records: Keyed by SHA-256(inquiryId + ':' + canonicalPhone); get allowed by exact hash ID, list strictly admin-only.
+    match /inquiry_records/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isValidId(recordId)
+        && isAdmin()
+        && isValidInquiryRecord(incoming())
+        && incoming().id == recordId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recordId)
+        && isAdmin()
+        && isValidInquiryRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().inquiryId == existing().inquiryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'motherName', 'address', 'shortage', 'education', 'maritalStatus', 'updatedAt']);
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+  }
+}

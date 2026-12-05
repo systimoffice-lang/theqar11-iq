@@ -1,0 +1,555 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized portal administrator profile (no credentials stored).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "admin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "fullName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Citizen": {
+      "title": "Citizen",
+      "description": "Registered citizen account profile (passwords stored strictly in Firebase Auth, never in Firestore).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "motherName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "occupation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["فعال", "موقوف"]
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "phone", "fullName", "status", "createdAt", "updatedAt"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Dynamic portal service definition and form schema.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "desc": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "iconName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sheetName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "fields": {
+          "type": "array",
+          "description": "Ordered list of form field schema objects (max 25 fields)."
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "desc", "fields", "active", "order", "createdAt", "updatedAt"]
+    },
+    "Request": {
+      "title": "Request",
+      "description": "Submitted citizen service request containing applicant PII, strictly restricted to admins and owning citizen.",
+      "type": "object",
+      "properties": {
+        "requestCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "serviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+]+$"
+        },
+        "citizenUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fields": {
+          "type": "object",
+          "description": "Submitted dynamic form values keyed by field key."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["قيد المراجعة", "قيد التدقيق", "مقبول", "مرفوض", "مكتمل"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "trackerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestCode",
+        "serviceId",
+        "serviceTitle",
+        "applicantName",
+        "phone",
+        "fields",
+        "status",
+        "trackerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RequestTracker": {
+      "title": "RequestTracker",
+      "description": "Non-PII public status lookup projection keyed by SHA-256(requestCode_phone).",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requestCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "serviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "status": {
+          "type": "string",
+          "enum": ["قيد المراجعة", "قيد التدقيق", "مقبول", "مرفوض", "مكتمل"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requestId", "requestCode", "serviceId", "serviceTitle", "status", "createdAt", "updatedAt"]
+    },
+    "PortalSetting": {
+      "title": "PortalSetting",
+      "description": "Portal branding, operational settings, and read-only Sheets integration configuration.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "regionLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "heroEyebrow": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "heroDescription": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "requestPrefix": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "sheetsInquiryEnabled": {
+          "type": "boolean"
+        },
+        "sheetsEndpointUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "subtitle", "requestPrefix", "sheetsInquiryEnabled", "updatedAt"]
+    },
+    "NewsItem": {
+      "title": "NewsItem",
+      "description": "Official portal news article and ticker announcement.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "ticker": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "body", "date", "ticker", "published", "createdAt", "updatedAt"]
+    },
+    "Section": {
+      "title": "Section",
+      "description": "Informational portal section with bullet guidelines.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "items": {
+          "type": "array",
+          "description": "List of section bullet items (max 20)."
+        },
+        "order": {
+          "type": "number"
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "description", "items", "order", "published", "createdAt", "updatedAt"]
+    },
+    "InquiryDefinition": {
+      "title": "InquiryDefinition",
+      "description": "Admin-managed public inquiry option (Google Sheets phone lookup, Firebase phone lookup, or request-code tracking).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "type": {
+          "type": "string",
+          "enum": ["sheets_phone", "firebase_phone", "request_code"]
+        },
+        "iconName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sheetName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "shortageColumn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "appsScriptUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "description", "type", "active", "order", "createdAt", "updatedAt"]
+    },
+    "InquiryRecord": {
+      "title": "InquiryRecord",
+      "description": "Citizen record for Firebase-hosted phone inquiry keyed by SHA-256(inquiryId + ':' + canonicalPhone) so public listing is forbidden.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inquiryId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+]+$"
+        },
+        "motherName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "shortage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "maritalStatus": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "inquiryId", "fullName", "phone", "motherName", "address", "shortage", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized portal administrators."
+    },
+    "/citizens/{citizenId}": {
+      "schema": { "$ref": "#/entities/Citizen" },
+      "description": "Registered citizen profiles (keyed by Firebase Auth UID)."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Configured portal services and dynamic form schemas."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/Request" },
+      "description": "Submitted citizen service requests."
+    },
+    "/request_trackers/{trackerId}": {
+      "schema": { "$ref": "#/entities/RequestTracker" },
+      "description": "Zero-PII status tracker keyed by SHA-256(requestCode_phone)."
+    },
+    "/portal_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PortalSetting" },
+      "description": "Public portal branding ('public') and admin-only integration settings ('integration')."
+    },
+    "/news/{newsId}": {
+      "schema": { "$ref": "#/entities/NewsItem" },
+      "description": "Portal news articles and ticker announcements."
+    },
+    "/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/Section" },
+      "description": "Portal informational sections and citizen guidelines."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/InquiryDefinition" },
+      "description": "Admin-configured inquiry types shown to citizens."
+    },
+    "/inquiry_records/{recordId}": {
+      "schema": { "$ref": "#/entities/InquiryRecord" },
+      "description": "Admin-managed Firebase inquiry records keyed by SHA-256(inquiryId + ':' + canonicalPhone)."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "حركة الصادقون - مجموعة المركز",
+  "description": "البوابة الإلكترونية الرسمية لحركة الصادقون - مجموعة المركز لإدارة الخدمات الإلكترونية، متابعة الطلبات، وحسابات المواطنين.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

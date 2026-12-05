@@ -1,0 +1,1061 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  ArrowLeft,
+  ArrowUpLeft,
+  Bell,
+  Building2,
+  CalendarDays,
+  CheckCircle2,
+  ClipboardList,
+  Clock3,
+  Home,
+  MapPin,
+  Menu,
+  Newspaper,
+  Search,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { auth, testConnection } from './lib/firebase';
+import {
+  loadMyCitizenProfile,
+  loadMyCitizenRequests,
+  loadPublicInquiries,
+  loadPublicNews,
+  loadPublicSections,
+  loadPublicServices,
+  loadPublicSettings,
+  lookupInquiryRecordInFirebase,
+  lookupRequestInFirebase,
+  verifyAdminAccess,
+} from './lib/portal-firestore';
+import {
+  lookupCitizenInSheetByPhone,
+  lookupRequestInGoogleSheets,
+} from './lib/sheets-inquiry';
+import {
+  DEFAULT_INQUIRIES,
+  DEFAULT_NEWS,
+  DEFAULT_PUBLIC_SETTINGS,
+  DEFAULT_SECTIONS,
+  DEFAULT_SERVICES,
+} from './data/defaultPortalData';
+import type {
+  AdminProfile,
+  CitizenProfile,
+  CitizenSheetLookupResult,
+  NewsItem,
+  PortalInquiry,
+  PortalRequest,
+  PortalSection,
+  PortalService,
+  PortalSettingsPublic,
+  RequestTrackerResult,
+} from './types/portal';
+import { DynamicServiceModal } from './components/DynamicServiceModal';
+import { CitizenPortalView, statusSlug } from './components/CitizenPortalView';
+import { AdminDashboard } from './components/AdminDashboard';
+import { RoyalInquiryCard } from './components/RoyalInquiryCard';
+import { ServiceIcon } from './components/IconResolver';
+
+type PageTab =
+  | 'home'
+  | 'services'
+  | 'news'
+  | 'inquiry'
+  | 'citizen-login'
+  | 'citizen'
+  | 'admin';
+
+export default function App() {
+  const [tab, setTab] = useState<PageTab>('home');
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Public portal state (hydrated from Firestore, initialized with official defaults)
+  const [settings, setSettings] = useState<PortalSettingsPublic>(
+    DEFAULT_PUBLIC_SETTINGS,
+  );
+  const [services, setServices] = useState<PortalService[]>(DEFAULT_SERVICES);
+  const [inquiries, setInquiries] = useState<PortalInquiry[]>(DEFAULT_INQUIRIES);
+  const [news, setNews] = useState<NewsItem[]>(DEFAULT_NEWS);
+  const [sections, setSections] = useState<PortalSection[]>(DEFAULT_SECTIONS);
+
+  // Auth & Role state
+  const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
+  const [citizenProfile, setCitizenProfile] = useState<CitizenProfile | null>(
+    null,
+  );
+  const [citizenRequests, setCitizenRequests] = useState<PortalRequest[]>([]);
+
+  // Modals & UI feedback
+  const [activeService, setActiveService] = useState<PortalService | null>(
+    null,
+  );
+  const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
+  const [notice, setNotice] = useState('');
+
+  // Inquiry state (dynamic inquiries managed by Admin)
+  const [selectedInquiryId, setSelectedInquiryId] = useState<string>(
+    DEFAULT_INQUIRIES[0]?.id || '',
+  );
+  const [phoneLookupInput, setPhoneLookupInput] = useState('');
+  const [sheetResult, setSheetResult] =
+    useState<CitizenSheetLookupResult | null>(null);
+  const [sheetNotFound, setSheetNotFound] = useState(false);
+
+  const [queryCode, setQueryCode] = useState('');
+  const [queryPhone, setQueryPhone] = useState('');
+  const [inquiryLoading, setInquiryLoading] = useState(false);
+  const [foundRequest, setFoundRequest] = useState<RequestTrackerResult | null>(
+    null,
+  );
+
+  const loadPublicPortal = async () => {
+    try {
+      const [
+        pubSettings,
+        pubServices,
+        pubInquiries,
+        pubNews,
+        pubSections,
+      ] = await Promise.all([
+        loadPublicSettings(),
+        loadPublicServices(),
+        loadPublicInquiries(),
+        loadPublicNews(),
+        loadPublicSections(),
+      ]);
+      setSettings(pubSettings);
+      setServices(pubServices);
+      setInquiries(pubInquiries);
+      setSelectedInquiryId((prev) =>
+        pubInquiries.some((i) => i.id === prev)
+          ? prev
+          : pubInquiries[0]?.id || '',
+      );
+      setNews(pubNews);
+      setSections(pubSections);
+    } catch {
+      // Keep default fallback content if offline
+    }
+  };
+
+  useEffect(() => {
+    void testConnection();
+    void loadPublicPortal();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setAdminProfile(null);
+        setCitizenProfile(null);
+        setCitizenRequests([]);
+        return;
+      }
+
+      // Check Admin access first
+      try {
+        const adm = await verifyAdminAccess(user);
+        if (adm) {
+          setAdminProfile(adm);
+          setCitizenProfile(null);
+          return;
+        }
+      } catch {
+        // Not an admin
+      }
+
+      // Check Citizen access
+      try {
+        const cit = await loadMyCitizenProfile(user.uid);
+        if (cit && cit.status === 'فعال') {
+          setCitizenProfile(cit);
+          const reqs = await loadMyCitizenRequests(user.uid);
+          setCitizenRequests(reqs);
+          return;
+        }
+      } catch {
+        // Not a citizen
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const ticker = useMemo(() => news.filter((n) => n.ticker), [news]);
+
+  const setPage = (p: PageTab) => {
+    setTab(p);
+    setMobileOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const selectedInquiry = useMemo(
+    () =>
+      inquiries.find((i) => i.id === selectedInquiryId) || inquiries[0] || null,
+    [inquiries, selectedInquiryId],
+  );
+
+  const selectInquiryType = (inqId: string) => {
+    setSelectedInquiryId(inqId);
+    setSheetResult(null);
+    setSheetNotFound(false);
+    setFoundRequest(null);
+  };
+
+  const handlePhoneInquiry = async () => {
+    if (!selectedInquiry) return;
+    if (!phoneLookupInput.trim()) {
+      setNotice('يرجى إدخال رقم الهاتف للاستعلام.');
+      return;
+    }
+
+    setInquiryLoading(true);
+    setSheetResult(null);
+    setSheetNotFound(false);
+    try {
+      let match: CitizenSheetLookupResult | null = null;
+      if (selectedInquiry.type === 'firebase_phone') {
+        match = await lookupInquiryRecordInFirebase(
+          selectedInquiry,
+          phoneLookupInput,
+        );
+      } else {
+        match = await lookupCitizenInSheetByPhone(
+          selectedInquiry,
+          phoneLookupInput,
+        );
+        if (!match) {
+          // Optional fallback if Admin also stored supplemental Firebase records for this inquiry
+          match = await lookupInquiryRecordInFirebase(
+            selectedInquiry,
+            phoneLookupInput,
+          ).catch(() => null);
+        }
+      }
+
+      if (match) {
+        setSheetResult(match);
+      } else {
+        setSheetNotFound(true);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === 'INVALID_PHONE') {
+        setNotice('يرجى إدخال رقم هاتف صحيح (7 أرقام على الأقل).');
+      } else {
+        setNotice('تعذر إتمام الاستعلام حالياً. يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setInquiryLoading(false);
+    }
+  };
+
+  const handleInquiry = async () => {
+    const code = queryCode.trim().toUpperCase();
+    const phone = queryPhone.trim();
+    if (!code || !phone) {
+      setNotice('يرجى إدخال رقم الطلب ورقم الهاتف المسجل.');
+      return;
+    }
+
+    setInquiryLoading(true);
+    setFoundRequest(null);
+    try {
+      // 1. Primary lookup in Firebase Firestore (request_trackers)
+      const firebaseMatch = await lookupRequestInFirebase(code, phone);
+      if (firebaseMatch) {
+        setFoundRequest(firebaseMatch);
+        return;
+      }
+
+      // 2. Isolated read-only fallback lookup in Google Sheets (if enabled)
+      if (settings.sheetsInquiryEnabled) {
+        const sheetsMatch = await lookupRequestInGoogleSheets(
+          code,
+          phone,
+          services.map((s) => s.id),
+        );
+        if (sheetsMatch) {
+          setFoundRequest(sheetsMatch);
+          return;
+        }
+      }
+
+      setNotice('لم يتم العثور على طلب مطابق لرقم الطلب ورقم الهاتف.');
+    } catch {
+      setNotice('تعذر إتمام الاستعلام حالياً. يرجى المحاولة مجدداً.');
+    } finally {
+      setInquiryLoading(false);
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <div className="topline">
+        <div className="container topline-inner">
+          <span>
+            <MapPin size={14} /> {settings.regionLabel}
+          </span>
+          <span>
+            <Clock3 size={14} /> {settings.subtitle}
+          </span>
+        </div>
+      </div>
+
+      <header className="header">
+        <div className="container header-inner">
+          <button
+            type="button"
+            className="brand"
+            onClick={() => setPage('home')}
+            aria-label="الرئيسية"
+          >
+            <div className="brand-mark">
+              <Building2 size={24} />
+            </div>
+            <div>
+              <strong>{settings.title}</strong>
+              <small>{settings.subtitle}</small>
+            </div>
+          </button>
+
+          <nav className={`nav ${mobileOpen ? 'nav-open' : ''}`}>
+            <button
+              type="button"
+              className={tab === 'home' ? 'active' : ''}
+              onClick={() => setPage('home')}
+            >
+              <Home size={16} />
+              <span>الرئيسية</span>
+            </button>
+            <button
+              type="button"
+              className={tab === 'services' ? 'active' : ''}
+              onClick={() => setPage('services')}
+            >
+              <ClipboardList size={16} />
+              <span>الخدمات</span>
+            </button>
+            <button
+              type="button"
+              className={tab === 'news' ? 'active' : ''}
+              onClick={() => setPage('news')}
+            >
+              <Newspaper size={16} />
+              <span>الأخبار</span>
+            </button>
+            <button
+              type="button"
+              className={tab === 'inquiry' ? 'active' : ''}
+              onClick={() => setPage('inquiry')}
+            >
+              <Search size={16} />
+              <span>الاستعلامات</span>
+            </button>
+            <button
+              type="button"
+              className={
+                tab === 'citizen-login' || tab === 'citizen' ? 'active' : ''
+              }
+              onClick={() => setPage(citizenProfile ? 'citizen' : 'citizen-login')}
+            >
+              <Users size={16} />
+              <span>{citizenProfile ? 'ملفي الشخصي' : 'دخول المواطنين'}</span>
+            </button>
+            {adminProfile && (
+              <button
+                type="button"
+                className={tab === 'admin' ? 'active' : ''}
+                onClick={() => setPage('admin')}
+              >
+                <ShieldCheck size={16} />
+                <span>لوحة الإدارة</span>
+              </button>
+            )}
+          </nav>
+
+          <button
+            type="button"
+            className="mobile-toggle"
+            onClick={() => setMobileOpen(!mobileOpen)}
+            aria-label="القائمة"
+          >
+            {mobileOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
+      </header>
+
+      {ticker.length > 0 && (
+        <div className="ticker">
+          <div className="ticker-label">
+            <Bell size={15} />
+            <span>آخر الأخبار</span>
+          </div>
+          <div className="ticker-window">
+            <div className="ticker-track">
+              {[...ticker, ...ticker].map((n, i) => (
+                <button
+                  key={`${n.id}-${i}`}
+                  type="button"
+                  onClick={() => setSelectedNews(n)}
+                >
+                  {n.title}
+                  <span>◆</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* -------------------- HOME PAGE -------------------- */}
+      {tab === 'home' && (
+        <main>
+          <section className="hero">
+            <div className="hero-pattern" />
+            <div className="container hero-content">
+              <div className="hero-copy">
+                <div className="eyebrow">
+                  <ShieldCheck size={15} /> {settings.heroEyebrow}
+                </div>
+                <h1>
+                  حركة الصادقون
+                  <br />
+                  <em>مجموعة المركز</em>
+                </h1>
+                <p>{settings.heroDescription}</p>
+                <div className="hero-actions">
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() => setPage('services')}
+                  >
+                    استعرض الخدمات <ArrowLeft size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setPage('inquiry')}
+                  >
+                    استعلام عن طلب
+                  </button>
+                </div>
+              </div>
+              <div className="hero-seal">
+                <div className="seal-ring">
+                  <Building2 size={56} />
+                  <span>خدمة · تواصل · متابعة</span>
+                </div>
+              </div>
+            </div>
+            <div className="hero-bottom">
+              <div className="container hero-stats">
+                <div>
+                  <strong className="tabular-nums">
+                    {services.length.toLocaleString('ar-IQ')}
+                  </strong>
+                  <span>خدمات إلكترونية</span>
+                </div>
+                <div>
+                  <strong className="tabular-nums">
+                    {news.length.toLocaleString('ar-IQ')}
+                  </strong>
+                  <span>أخبار وإعلانات</span>
+                </div>
+                <div>
+                  <strong className="tabular-nums">
+                    {sections.length.toLocaleString('ar-IQ')}
+                  </strong>
+                  <span>أقسام تعريفية</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="section container">
+            <div className="section-heading">
+              <div>
+                <span className="kicker">خدماتنا الإلكترونية</span>
+                <h2>كيف يمكننا مساعدتك؟</h2>
+                <p>اختر الخدمة المناسبة وابدأ بتقديم طلبك إلكترونياً.</p>
+              </div>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => setPage('services')}
+              >
+                جميع الخدمات <ArrowLeft size={16} />
+              </button>
+            </div>
+            <div className="service-grid">
+              {services.slice(0, 3).map((s) => (
+                <ServiceCard
+                  key={s.id}
+                  item={s}
+                  onClick={() => setActiveService(s)}
+                />
+              ))}
+            </div>
+          </section>
+
+          <section className="section section-soft">
+            <div className="container">
+              <div className="section-heading">
+                <div>
+                  <span className="kicker">المستجدات</span>
+                  <h2>الأخبار والإعلانات</h2>
+                  <p>تابع آخر الأخبار والتنويهات المنشورة عبر البوابة.</p>
+                </div>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => setPage('news')}
+                >
+                  عرض الكل <ArrowLeft size={16} />
+                </button>
+              </div>
+              <div className="news-grid">
+                {news.slice(0, 3).map((n) => (
+                  <NewsCard
+                    key={n.id}
+                    item={n}
+                    onClick={() => setSelectedNews(n)}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="section container">
+            <div className="section-heading">
+              <div>
+                <span className="kicker">معلومات مهمة</span>
+                <h2>عن مجموعة المركز</h2>
+                <p>مساحة للتعريف بالمجموعة ونشر الإرشادات والخدمات.</p>
+              </div>
+            </div>
+            <div className="info-grid">
+              {sections.map((s) => (
+                <div className="info-card" key={s.id}>
+                  <div className="info-icon">
+                    <Building2 size={22} />
+                  </div>
+                  <h3>{s.title}</h3>
+                  <p>{s.description}</p>
+                  <ul>
+                    {s.items.map((it, i) => (
+                      <li key={i}>
+                        <CheckCircle2 size={15} />
+                        <span>{it}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="cta">
+            <div className="container cta-inner">
+              <div>
+                <span className="kicker">بوابتك أقرب</span>
+                <h2>ابدأ معاملتك بخطوات بسيطة</h2>
+                <p>قدّم طلبك واحتفظ برقم المتابعة لمعرفة آخر التحديثات.</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => setPage('services')}
+              >
+                تقديم طلب جديد <ArrowLeft size={17} />
+              </button>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* -------------------- SERVICES PAGE -------------------- */}
+      {tab === 'services' && (
+        <main className="page container">
+          <div className="page-title">
+            <span className="kicker">الخدمات الإلكترونية</span>
+            <h1>الخدمات المتاحة</h1>
+            <p>اختر نوع الخدمة لفتح الاستمارة المخصصة وتقديم طلبك.</p>
+          </div>
+          <div className="service-grid service-grid-page">
+            {services.map((s) => (
+              <ServiceCard
+                key={s.id}
+                item={s}
+                onClick={() => setActiveService(s)}
+              />
+            ))}
+            <button
+              type="button"
+              className="service-card"
+              onClick={() => setPage('inquiry')}
+            >
+              <div className="service-icon">
+                <Search size={24} />
+              </div>
+              <h3>استعلام عن طلب</h3>
+              <p>معرفة آخر تحديث لحالة الطلب باستخدام رقم الطلب ورقم الهاتف.</p>
+              <span className="service-link">
+                الانتقال للاستعلام <ArrowUpLeft size={16} />
+              </span>
+            </button>
+          </div>
+        </main>
+      )}
+
+      {/* -------------------- NEWS PAGE -------------------- */}
+      {tab === 'news' && (
+        <main className="page container">
+          <div className="page-title">
+            <span className="kicker">المركز الإعلامي</span>
+            <h1>الأخبار والإعلانات</h1>
+            <p>آخر الأخبار والتنويهات المنشورة عبر البوابة الرسمية.</p>
+          </div>
+          <div className="news-grid news-grid-page">
+            {news.map((n) => (
+              <NewsCard
+                key={n.id}
+                item={n}
+                onClick={() => setSelectedNews(n)}
+              />
+            ))}
+          </div>
+        </main>
+      )}
+
+      {/* -------------------- INQUIRY PAGE -------------------- */}
+      {tab === 'inquiry' && (
+        <main className="page container">
+          <div className="page-title">
+            <span className="kicker">الاستعلامات الإلكترونية</span>
+            <h1>الاستعلامات المتاحة</h1>
+            <p>
+              اختر نوع الاستعلام المطلوب من القائمة المعتمدة لإجراء البحث
+              والاطلاع على النتيجة فوراً.
+            </p>
+          </div>
+
+          {inquiries.length === 0 ? (
+            <div className="lookup-card">
+              <div className="lookup-icon">
+                <Search size={26} />
+              </div>
+              <h3>لا توجد استعلامات مفعّلة حالياً</h3>
+              <p className="muted">
+                يمكن لإدارة البوابة إضافة وتفعيل خيارات الاستعلام من لوحة التحكم.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div
+                className="inquiry-selector-grid"
+                role="tablist"
+                aria-label="خيارات الاستعلام المفعّلة"
+              >
+                {inquiries.map((inq) => {
+                  const isActive = selectedInquiry?.id === inq.id;
+                  return (
+                    <button
+                      key={inq.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`inquiry-option-card ${
+                        isActive ? 'inquiry-option-active' : ''
+                      }`}
+                      onClick={() => selectInquiryType(inq.id)}
+                    >
+                      <div className="inquiry-option-icon">
+                        <ServiceIcon name={inq.iconName} size={22} />
+                      </div>
+                      <div className="inquiry-option-copy">
+                        <strong>{inq.title}</strong>
+                        <p>{inq.description}</p>
+                        <span className="inquiry-option-method">
+                          {inq.type === 'request_code'
+                            ? 'البحث برقم الطلب ورقم الهاتف'
+                            : 'البحث برقم الهاتف حصراً'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedInquiry && selectedInquiry.type !== 'request_code' && (
+                <div className="inquiry-workspace">
+                  <div className="lookup-card inquiry-phone-card">
+                    <div className="lookup-icon">
+                      <ServiceIcon name={selectedInquiry.iconName} size={26} />
+                    </div>
+                    <h3>{selectedInquiry.title}</h3>
+                    <p className="muted">
+                      الاستعلام يتم عن طريق رقم الهاتف حصراً — يقبل الرقم مع وجود
+                      الصفر في البداية أو بدونه (مثال: 07701234567 أو
+                      7701234567).
+                    </p>
+
+                    <form
+                      className="lookup-row"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handlePhoneInquiry();
+                      }}
+                    >
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        dir="ltr"
+                        className="tabular-nums inquiry-phone-input"
+                        value={phoneLookupInput}
+                        onChange={(e) => setPhoneLookupInput(e.target.value)}
+                        placeholder="أدخل رقم الهاتف (مثال: 0770xxxxxxx أو 770xxxxxxx)"
+                        aria-label="رقم الهاتف للاستعلام"
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn-gold"
+                        disabled={inquiryLoading}
+                      >
+                        <Search size={17} />
+                        {inquiryLoading ? 'جارٍ البحث…' : 'بحث وعرض البطاقة'}
+                      </button>
+                    </form>
+                  </div>
+
+                  {sheetResult && (
+                    <RoyalInquiryCard
+                      result={sheetResult}
+                      onReset={() => {
+                        setSheetResult(null);
+                        setSheetNotFound(false);
+                        setPhoneLookupInput('');
+                      }}
+                    />
+                  )}
+
+                  {sheetNotFound && !inquiryLoading && (
+                    <div className="lookup-card inquiry-not-found" role="status">
+                      <h3>لم يتم العثور على سجل مطابق</h3>
+                      <p className="muted">
+                        لا توجد بيانات مسجلة لرقم الهاتف{' '}
+                        <b dir="ltr" className="tabular-nums">
+                          {phoneLookupInput}
+                        </b>{' '}
+                        ضمن «{selectedInquiry.title}». تأكد من صحة الأرقام وأعد
+                        المحاولة.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedInquiry && selectedInquiry.type === 'request_code' && (
+                <div className="lookup-card">
+                  <div className="lookup-icon">
+                    <Search size={26} />
+                  </div>
+                  <h3>{selectedInquiry.title}</h3>
+                  <p className="muted">
+                    أدخل رقم الطلب ورقم الهاتف المسجل لمعرفة حالة طلبك من
+                    المنظومة المركزية أو الأرشيف.
+                  </p>
+                  <div className="lookup-row">
+                    <input
+                      value={queryCode}
+                      onChange={(e) => setQueryCode(e.target.value)}
+                      placeholder="رقم الطلب (مثال: SQ-1A2B3C4D)"
+                    />
+                    <input
+                      value={queryPhone}
+                      onChange={(e) => setQueryPhone(e.target.value)}
+                      placeholder="رقم الهاتف المسجل"
+                      inputMode="tel"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void handleInquiry()}
+                      disabled={inquiryLoading}
+                    >
+                      <Search size={17} />
+                      {inquiryLoading ? 'جارٍ البحث…' : 'استعلام'}
+                    </button>
+                  </div>
+
+                  {foundRequest && (
+                    <div className="result-card">
+                      <div className="result-head">
+                        <strong>نتيجة الاستعلام</strong>
+                        <span
+                          className={`status status-${statusSlug(foundRequest.status)}`}
+                        >
+                          {foundRequest.status}
+                        </span>
+                      </div>
+                      <div className="result-details">
+                        <span>
+                          رقم الطلب
+                          <strong className="tabular-nums">
+                            {foundRequest.requestCode}
+                          </strong>
+                        </span>
+                        <span>
+                          المصدر
+                          <strong>
+                            {foundRequest.source === 'firebase'
+                              ? 'البوابة المركزية (Firebase)'
+                              : 'أرشيف الاستعلام (Google Sheets)'}
+                          </strong>
+                        </span>
+                        <span>
+                          نوع الخدمة
+                          <strong>{foundRequest.serviceTitle}</strong>
+                        </span>
+                        <span>
+                          تاريخ التقديم
+                          <strong className="tabular-nums">
+                            {new Date(
+                              foundRequest.createdAt,
+                            ).toLocaleDateString('ar-IQ')}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {queryCode && !foundRequest && !inquiryLoading && (
+                    <p className="muted lookup-hint">
+                      اضغط «استعلام» لعرض النتيجة. إذا لم يظهر الطلب، تحقق من
+                      مطابقة رقم الطلب ورقم الهاتف.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      )}
+
+      {/* -------------------- CITIZEN PORTAL -------------------- */}
+      {(tab === 'citizen-login' || tab === 'citizen') && (
+        <CitizenPortalView
+          citizen={citizenProfile}
+          requests={citizenRequests}
+          onCitizenSignedIn={(profile, reqs) => {
+            setCitizenProfile(profile);
+            setCitizenRequests(reqs);
+            setPage('citizen');
+          }}
+          onCitizenSignedOut={() => {
+            setCitizenProfile(null);
+            setCitizenRequests([]);
+            setPage('home');
+          }}
+          onRequestsRefreshed={(reqs) => setCitizenRequests(reqs)}
+          onOpenServices={() => setPage('services')}
+          onNotice={setNotice}
+        />
+      )}
+
+      {/* -------------------- ADMIN DASHBOARD -------------------- */}
+      {tab === 'admin' && (
+        <AdminDashboard
+          admin={adminProfile}
+          onAdminSignedIn={(adm) => {
+            setAdminProfile(adm);
+            setPage('admin');
+          }}
+          onAdminSignedOut={() => {
+            setAdminProfile(null);
+            setPage('home');
+          }}
+          onPortalDataChanged={loadPublicPortal}
+          onNotice={setNotice}
+        />
+      )}
+
+      {/* -------------------- FOOTER -------------------- */}
+      <footer className="footer">
+        <div className="container footer-main">
+          <div className="footer-brand">
+            <div className="brand-mark">
+              <Building2 size={22} />
+            </div>
+            <button
+              type="button"
+              className="footer-admin-trigger"
+              onClick={() => {
+                setPage('admin');
+                if (!adminProfile) {
+                  setNotice('تم فتح مدخل الإدارة. سجّل الدخول بحساب المدير المعتمد.');
+                }
+              }}
+              aria-label="فتح إدارة البوابة"
+            >
+              <b>حركة الصادقون</b>
+              <small>مجموعة المركز</small>
+            </button>
+          </div>
+          <p>
+            بوابة إلكترونية لاستقبال طلبات المساعدة الطبية والإنسانية والمعيشية
+            ومتابعتها.
+          </p>
+          <div className="footer-links">
+            <button type="button" onClick={() => setPage('home')}>
+              الرئيسية
+            </button>
+            <button type="button" onClick={() => setPage('services')}>
+              الخدمات
+            </button>
+            <button type="button" onClick={() => setPage('news')}>
+              الأخبار
+            </button>
+            <button type="button" onClick={() => setPage('inquiry')}>
+              الاستعلامات
+            </button>
+            <button type="button" onClick={() => setPage('admin')}>
+              الإدارة
+            </button>
+          </div>
+        </div>
+        <div className="footer-bottom">
+          <div className="container">
+            <button
+              type="button"
+              className="copyright-trigger"
+              onClick={() => setPage('admin')}
+            >
+              © {new Date().getFullYear()} حركة الصادقون - مجموعة المركز. جميع
+              الحقوق محفوظة.
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {notice && (
+        <div className="toast" role="status">
+          <CheckCircle2 size={18} />
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice('')}
+            aria-label="إغلاق التنبيه"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <DynamicServiceModal
+        service={activeService}
+        citizenProfile={citizenProfile}
+        requestPrefix={settings.requestPrefix}
+        onClose={() => setActiveService(null)}
+        onSubmitted={async () => {
+          if (citizenProfile) {
+            const updated = await loadMyCitizenRequests(citizenProfile.uid);
+            setCitizenRequests(updated);
+          }
+        }}
+        onNotice={setNotice}
+      />
+
+      {selectedNews && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setSelectedNews(null)}
+        >
+          <div
+            className="modal news-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setSelectedNews(null)}
+              aria-label="إغلاق"
+            >
+              <X size={18} />
+            </button>
+            {selectedNews.image && (
+              <img
+                className="news-modal-img"
+                src={selectedNews.image}
+                alt={selectedNews.title}
+                referrerPolicy="no-referrer"
+              />
+            )}
+            <span className="kicker">خبر وإعلان</span>
+            <h2>{selectedNews.title}</h2>
+            <small className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <CalendarDays size={14} /> {selectedNews.date}
+            </small>
+            <p>{selectedNews.body}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ServiceCard({
+  item,
+  onClick,
+}: {
+  item: PortalService;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className="service-card" onClick={onClick}>
+      <div className="service-icon">
+        <ServiceIcon name={item.iconName} size={25} />
+      </div>
+      <h3>{item.title}</h3>
+      <p>{item.desc}</p>
+      <span className="service-link">
+        ابدأ الآن <ArrowUpLeft size={16} />
+      </span>
+    </button>
+  );
+}
+
+function NewsCard({
+  item,
+  onClick,
+}: {
+  item: NewsItem;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className="news-card" onClick={onClick}>
+      <div className="news-thumb">
+        {item.image ? (
+          <img src={item.image} alt={item.title} referrerPolicy="no-referrer" />
+        ) : (
+          <div className="news-placeholder">
+            <Newspaper size={35} />
+          </div>
+        )}
+        <span>خبر</span>
+      </div>
+      <div className="news-card-body">
+        <small>
+          <CalendarDays size={13} /> {item.date}
+        </small>
+        <h3>{item.title}</h3>
+        <p>{item.body}</p>
+        <b>
+          اقرأ التفاصيل <ArrowLeft size={14} />
+        </b>
+      </div>
+    </button>
+  );
+}
