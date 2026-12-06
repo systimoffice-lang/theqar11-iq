@@ -6,8 +6,12 @@ import type {
   PortalSettingsPublic,
 } from '../types/portal';
 
-export const DEFAULT_SPREADSHEET_ID =
+import { PINNED_NEW_INCLUSION_SHEET_KEY } from './pinnedNewInclusionSheet';
+
+export const LEGACY_TEST_SPREADSHEET_ID =
   '1HIxoBKiAd85XDhxe6wPF8BMVZuJXVwb8CWCNB_UrnoU';
+
+export const DEFAULT_SPREADSHEET_ID = PINNED_NEW_INCLUSION_SHEET_KEY;
 
 export const DEFAULT_PUBLIC_SETTINGS: PortalSettingsPublic = {
   title: 'حركة الصادقون - مجموعة المركز',
@@ -25,10 +29,10 @@ export const DEFAULT_INQUIRIES: PortalInquiry[] = [
     id: 'unemployed-new-inclusion',
     title: 'استعلام عن أسماء العاطلين - الشمول الجديد',
     description:
-      'الاستعلام عن أسماء العاطلين للشمول الجديد باستخدام رقم الهاتف حصراً، مع عرض البطاقة الشخصية وحالة اكتمال المعاملة والنقوصات.',
+      'الاستعلام عن أسماء العاطلين للشمول الجديد باستخدام رقم الهاتف حصراً، مع عرض البطاقة الملكية وحالة اكتمال المعاملة والنقوصات من الشيت المثبّت.',
     type: 'sheets_phone',
     iconName: 'Users',
-    spreadsheetId: DEFAULT_SPREADSHEET_ID,
+    spreadsheetId: PINNED_NEW_INCLUSION_SHEET_KEY,
     sheetName: 'الورقة1',
     shortageColumn: 'النقوصات',
     appsScriptUrl: '',

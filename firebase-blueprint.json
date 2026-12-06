@@ -87,6 +87,10 @@
           "type": "string",
           "maxLength": 128
         },
+        "supportersForm": {
+          "type": "object",
+          "description": "Royal Supporters Form (استمارة المحبين) saved strictly inside the owning citizen profile and readable only by the citizen and active admins."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -301,6 +305,25 @@
           "type": "string",
           "maxLength": 500
         },
+        "servicesKicker": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "servicesHeading": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "servicesDescription": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "servicesHomeCount": {
+          "type": "number"
+        },
+        "statsConfig": {
+          "type": "object",
+          "description": "Admin dashboard built-in statistic card visibility toggles."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -508,6 +531,66 @@
         }
       },
       "required": ["id", "inquiryId", "fullName", "phone", "motherName", "address", "shortage", "createdAt", "updatedAt"]
+    },
+    "StatWidget": {
+      "title": "StatWidget",
+      "description": "Admin-configured dashboard counter card tracking Google Sheets or pinned sheet row counts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["google_sheet_count", "pinned_sheet_count"]
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sheetName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "countMode": {
+          "type": "string",
+          "enum": ["all_rows", "without_shortage", "with_shortage"]
+        },
+        "shortageColumn": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "accent": {
+          "type": "string",
+          "enum": ["emerald", "gold", "amber", "crimson"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "sourceType", "countMode", "accent", "active", "order", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -550,6 +633,10 @@
     "/inquiry_records/{recordId}": {
       "schema": { "$ref": "#/entities/InquiryRecord" },
       "description": "Admin-managed Firebase inquiry records keyed by SHA-256(inquiryId + ':' + canonicalPhone)."
+    },
+    "/stat_widgets/{widgetId}": {
+      "schema": { "$ref": "#/entities/StatWidget" },
+      "description": "Admin-configured dashboard statistics boxes (strictly admin-only)."
     }
   }
 }

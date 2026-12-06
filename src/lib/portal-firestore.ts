@@ -27,12 +27,14 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import {
   auth,
+  canonicalPhone,
   citizenPhoneToEmail,
   computeInquiryRecordId,
   computeTrackerId,
   db,
   formatDisplayPhone,
   functions,
+  getCitizenPhoneAuthEmails,
   handleFirestoreError,
   isValidPhone,
   normalizeDigits,
@@ -64,6 +66,8 @@ import type {
   RequestStatus,
   RequestTrackerResult,
   ServiceField,
+  SupportersFormSubmission,
+  VoterCardStatus,
 } from '../types/portal';
 
 const BOOTSTRAP_OWNER_EMAIL = 'systimoffice@gmail.com';
@@ -238,6 +242,73 @@ export async function sendAdminPasswordReset(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim());
 }
 
+function mapFirebaseAuthError(error: unknown, defaultFallback?: Error): Error {
+  const code = (error as { code?: string })?.code || '';
+  const message = error instanceof Error ? error.message : String(error || '');
+  if (code === 'auth/operation-not-allowed' || message.includes('operation-not-allowed')) {
+    return new Error('EMAIL_PASSWORD_DISABLED');
+  }
+  if (code === 'auth/weak-password') {
+    return new Error('PASSWORD_TOO_SHORT');
+  }
+  if (code === 'auth/network-request-failed' || message.includes('network-request-failed')) {
+    return new Error('NETWORK_ERROR');
+  }
+  if (code === 'auth/too-many-requests' || message.includes('too-many-requests')) {
+    return new Error('TOO_MANY_REQUESTS');
+  }
+  if (code === 'auth/invalid-email') {
+    return new Error('INVALID_PHONE');
+  }
+  if (defaultFallback) return defaultFallback;
+  return error instanceof Error ? error : new Error(message || 'AUTH_FAILED');
+}
+
+function mapSupportersForm(raw: unknown): SupportersFormSubmission | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const f = raw as Record<string, unknown>;
+  if (!f.fullName && !f.phone && !f.submittedAt) return undefined;
+  const statusVal = String(f.voterCardStatus || 'محدثة');
+  const voterCardStatus: VoterCardStatus =
+    statusVal === 'غير محدثة' || statusVal === 'لا توجد' ? statusVal : 'محدثة';
+  return {
+    fullName: String(f.fullName || ''),
+    motherName: String(f.motherName || ''),
+    birthYear: String(f.birthYear || ''),
+    phone: String(f.phone || ''),
+    altPhone: String(f.altPhone || ''),
+    governorate: String(f.governorate || ''),
+    district: String(f.district || ''),
+    address: String(f.address || ''),
+    nearestPoint: String(f.nearestPoint || ''),
+    occupation: String(f.occupation || ''),
+    education: String(f.education || ''),
+    voterCardStatus,
+    voterCenterName: String(f.voterCenterName || ''),
+    familySupportersCount: String(f.familySupportersCount || ''),
+    notes: String(f.notes || ''),
+    submittedAt: String(f.submittedAt || ''),
+  };
+}
+
+function mapCitizenDoc(uid: string, data: Record<string, unknown>): CitizenProfile {
+  return {
+    uid,
+    phone: String(data.phone || ''),
+    fullName: String(data.fullName || ''),
+    motherName: String(data.motherName || ''),
+    address: String(data.address || ''),
+    occupation: String(data.occupation || ''),
+    education: String(data.education || ''),
+    notes: String(data.notes || ''),
+    status: data.status === 'موقوف' ? 'موقوف' : 'فعال',
+    createdBy: data.createdBy ? String(data.createdBy) : undefined,
+    supportersForm: mapSupportersForm(data.supportersForm),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
 export async function citizenSignIn(
   phone: string,
   password: string,
@@ -245,8 +316,36 @@ export async function citizenSignIn(
   if (!isValidPhone(phone)) {
     throw new Error('INVALID_PHONE');
   }
-  const email = citizenPhoneToEmail(phone);
-  const credential = await signInWithEmailAndPassword(auth, email, password);
+  const emailCandidates = getCitizenPhoneAuthEmails(phone);
+  let credential = null;
+  let lastAuthErr: unknown = null;
+
+  for (const email of emailCandidates) {
+    try {
+      credential = await signInWithEmailAndPassword(auth, email, password);
+      break;
+    } catch (error: unknown) {
+      lastAuthErr = error;
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error('EMAIL_PASSWORD_DISABLED');
+      }
+      if (code === 'auth/network-request-failed') {
+        throw new Error('NETWORK_ERROR');
+      }
+      if (code === 'auth/too-many-requests') {
+        throw new Error('TOO_MANY_REQUESTS');
+      }
+      if (code !== 'auth/user-not-found' && code !== 'auth/invalid-credential') {
+        throw mapFirebaseAuthError(error);
+      }
+    }
+  }
+
+  if (!credential) {
+    throw mapFirebaseAuthError(lastAuthErr);
+  }
+
   const uid = credential.user.uid;
   const citizenRef = doc(db, 'citizens', uid);
   let snap;
@@ -260,17 +359,12 @@ export async function citizenSignIn(
     await signOut(auth);
     throw new Error('CITIZEN_PROFILE_MISSING');
   }
-  const data = snap.data() as CitizenProfile;
-  if (data.status === 'موقوف') {
+  const profile = mapCitizenDoc(uid, snap.data() as Record<string, unknown>);
+  if (profile.status === 'موقوف') {
     await signOut(auth);
     throw new Error('CITIZEN_SUSPENDED');
   }
-  return {
-    ...data,
-    uid,
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
+  return profile;
 }
 
 export async function signOutPortal(): Promise<void> {
@@ -477,7 +571,10 @@ export async function submitServiceRequest(params: {
   citizenUid: string | null;
   requestPrefix: string;
 }): Promise<{ requestCode: string; status: RequestStatus; requestId: string }> {
-  const normalizedPhone = normalizePhone(params.phone);
+  if (!isValidPhone(params.phone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  const normalizedPhone = formatDisplayPhone(params.phone).replace(/[^0-9+]/g, '').slice(0, 24);
   if (!isValidPhone(normalizedPhone)) {
     throw new Error('INVALID_PHONE');
   }
@@ -541,28 +638,34 @@ export async function lookupRequestInFirebase(
   phone: string,
 ): Promise<RequestTrackerResult | null> {
   const normalizedCode = requestCode.trim().toUpperCase();
-  const normalizedPhone = normalizePhone(phone);
-  if (!normalizedCode || !isValidPhone(normalizedPhone)) return null;
+  if (!normalizedCode || !isValidPhone(phone)) return null;
 
-  const trackerId = await computeTrackerId(normalizedCode, normalizedPhone);
-  const path = `request_trackers/${trackerId}`;
-  try {
-    const snap = await getDoc(doc(db, 'request_trackers', trackerId));
-    if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      requestId: String(d.requestId || ''),
-      requestCode: String(d.requestCode || normalizedCode),
-      serviceId: String(d.serviceId || ''),
-      serviceTitle: String(d.serviceTitle || ''),
-      status: (d.status as RequestStatus) || 'قيد المراجعة',
-      createdAt: toIsoString(d.createdAt),
-      updatedAt: toIsoString(d.updatedAt),
-      source: 'firebase',
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+  const candidates = Array.from(
+    new Set([formatDisplayPhone(phone), normalizePhone(phone), canonicalPhone(phone)].filter(Boolean)),
+  );
+
+  for (const candidate of candidates) {
+    const trackerId = await computeTrackerId(normalizedCode, candidate);
+    const path = `request_trackers/${trackerId}`;
+    try {
+      const snap = await getDoc(doc(db, 'request_trackers', trackerId));
+      if (!snap.exists()) continue;
+      const d = snap.data();
+      return {
+        requestId: String(d.requestId || ''),
+        requestCode: String(d.requestCode || normalizedCode),
+        serviceId: String(d.serviceId || ''),
+        serviceTitle: String(d.serviceTitle || ''),
+        status: (d.status as RequestStatus) || 'قيد المراجعة',
+        createdAt: toIsoString(d.createdAt),
+        updatedAt: toIsoString(d.updatedAt),
+        source: 'firebase',
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
   }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -574,15 +677,68 @@ export async function loadMyCitizenProfile(uid: string): Promise<CitizenProfile 
   try {
     const snap = await getDoc(doc(db, 'citizens', uid));
     if (!snap.exists()) return null;
-    const d = snap.data() as CitizenProfile;
-    return {
-      ...d,
-      uid,
-      createdAt: toIsoString(d.createdAt),
-      updatedAt: toIsoString(d.updatedAt),
-    };
+    return mapCitizenDoc(uid, snap.data() as Record<string, unknown>);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveMySupportersForm(
+  citizen: CitizenProfile,
+  input: Omit<SupportersFormSubmission, 'phone' | 'submittedAt'>,
+): Promise<SupportersFormSubmission> {
+  const cleanName = normalizeDigits(input.fullName).trim().slice(0, 150);
+  const cleanGov = input.governorate.trim().slice(0, 80);
+  const cleanDistrict = input.district.trim().slice(0, 120);
+  const cleanAddress = input.address.trim().slice(0, 300);
+
+  if (cleanName.length < 2) {
+    throw new Error('SUPPORTERS_INVALID_NAME');
+  }
+  if (cleanGov.length < 2 || cleanDistrict.length < 1 || cleanAddress.length < 2) {
+    throw new Error('SUPPORTERS_INVALID_LOCATION');
+  }
+
+  const cleanAltPhone = normalizeDigits(input.altPhone || '')
+    .trim()
+    .replace(/[\s\-().]/g, '')
+    .replace(/[^0-9+]/g, '')
+    .slice(0, 24);
+
+  const voterCardStatus: VoterCardStatus =
+    input.voterCardStatus === 'غير محدثة' || input.voterCardStatus === 'لا توجد'
+      ? input.voterCardStatus
+      : 'محدثة';
+
+  const cleanForm: SupportersFormSubmission = {
+    fullName: cleanName,
+    motherName: input.motherName.trim().slice(0, 150),
+    birthYear: normalizeDigits(input.birthYear || '').trim().slice(0, 20),
+    phone: citizen.phone,
+    altPhone: cleanAltPhone,
+    governorate: cleanGov,
+    district: cleanDistrict,
+    address: cleanAddress,
+    nearestPoint: input.nearestPoint.trim().slice(0, 200),
+    occupation: input.occupation.trim().slice(0, 120),
+    education: input.education.trim().slice(0, 120),
+    voterCardStatus,
+    voterCenterName: input.voterCenterName.trim().slice(0, 150),
+    familySupportersCount: normalizeDigits(input.familySupportersCount || '')
+      .trim()
+      .slice(0, 20),
+    notes: input.notes.trim().slice(0, 1000),
+    submittedAt: new Date().toISOString(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'citizens', citizen.uid), {
+      supportersForm: cleanForm,
+      updatedAt: serverTimestamp(),
+    });
+    return cleanForm;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `citizens/${citizen.uid}`);
   }
 }
 
@@ -891,19 +1047,29 @@ export async function updateRequestStatusAdmin(params: {
   }
 }
 
+function buildPhoneVariants(phone: string): string[] {
+  const variants = new Set<string>();
+  const disp = formatDisplayPhone(phone).replace(/[^0-9+]/g, '').slice(0, 24);
+  const norm = normalizePhone(phone).slice(0, 24);
+  const canon = canonicalPhone(phone).slice(0, 24);
+  if (disp) variants.add(disp);
+  if (norm) variants.add(norm);
+  if (canon) variants.add(canon);
+  return Array.from(variants).slice(0, 10);
+}
+
 export async function linkMatchingRequestsForPhone(
   phone: string,
   citizenUid: string,
 ): Promise<number> {
-  const normalizedPhone = normalizePhone(phone);
-  if (!normalizedPhone || !citizenUid) return 0;
+  const variants = buildPhoneVariants(phone);
+  if (variants.length === 0 || !citizenUid) return 0;
 
   try {
-    const q = query(
-      collection(db, 'requests'),
-      where('phone', '==', normalizedPhone),
-      limit(100),
-    );
+    const q =
+      variants.length === 1
+        ? query(collection(db, 'requests'), where('phone', '==', variants[0]), limit(100))
+        : query(collection(db, 'requests'), where('phone', 'in', variants), limit(100));
     const snap = await getDocs(q);
     const toUpdate = snap.docs.filter((d) => d.data().citizenUid !== citizenUid);
     if (toUpdate.length === 0) return 0;
@@ -930,14 +1096,19 @@ export async function linkAllUnlinkedRequestsAdmin(): Promise<number> {
   const phoneToUid = new Map<string, string>();
   citizensSnap.docs.forEach((d) => {
     const data = d.data();
-    if (data.phone) phoneToUid.set(normalizePhone(String(data.phone)), d.id);
+    if (data.phone) {
+      const key = canonicalPhone(String(data.phone)) || normalizePhone(String(data.phone));
+      if (key) phoneToUid.set(key, d.id);
+    }
   });
 
   const batch = writeBatch(db);
   let linked = 0;
   requestsSnap.docs.forEach((d) => {
     const data = d.data();
-    const matchedUid = phoneToUid.get(normalizePhone(String(data.phone || '')));
+    const rawPhone = String(data.phone || '');
+    const reqKey = canonicalPhone(rawPhone) || normalizePhone(rawPhone);
+    const matchedUid = phoneToUid.get(reqKey);
     if (matchedUid && data.citizenUid !== matchedUid) {
       batch.update(d.ref, { citizenUid: matchedUid, updatedAt: serverTimestamp() });
       linked++;
@@ -962,23 +1133,7 @@ export async function listCitizensAdmin(): Promise<CitizenProfile[]> {
       limit(200),
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        uid: d.id,
-        phone: String(data.phone || ''),
-        fullName: String(data.fullName || ''),
-        motherName: String(data.motherName || ''),
-        address: String(data.address || ''),
-        occupation: String(data.occupation || ''),
-        education: String(data.education || ''),
-        notes: String(data.notes || ''),
-        status: data.status === 'موقوف' ? 'موقوف' : 'فعال',
-        createdBy: data.createdBy ? String(data.createdBy) : undefined,
-        createdAt: toIsoString(data.createdAt),
-        updatedAt: toIsoString(data.updatedAt),
-      };
-    });
+    return snap.docs.map((d) => mapCitizenDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -994,7 +1149,12 @@ export async function createCitizenAdmin(input: {
   notes?: string;
   password: string;
 }): Promise<{ citizen: CitizenProfile; linkedRequests: number }> {
-  const normalizedPhone = normalizePhone(input.phone);
+  if (!isValidPhone(input.phone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  const normalizedPhone = formatDisplayPhone(input.phone)
+    .replace(/[^0-9+]/g, '')
+    .slice(0, 24);
   if (!isValidPhone(normalizedPhone)) {
     throw new Error('INVALID_PHONE');
   }
@@ -1006,7 +1166,7 @@ export async function createCitizenAdmin(input: {
     throw new Error('PASSWORD_TOO_SHORT');
   }
 
-  // Prefer server-side Cloud Function (Admin SDK) first
+  // Prefer server-side Cloud Function (Admin SDK) first when deployed
   try {
     const fn = httpsCallable<
       typeof input,
@@ -1031,15 +1191,34 @@ export async function createCitizenAdmin(input: {
     if (code === 'functions/permission-denied') {
       throw new Error('ADMIN_UNAUTHORIZED');
     }
-    // Fall through ONLY if Cloud Function is not deployed yet
+    if (code === 'functions/invalid-argument') {
+      throw new Error('INVALID_CITIZEN_DATA');
+    }
+    // Fall through ONLY when Cloud Functions are unavailable/not deployed
   }
 
-  // Graceful fallback via secondary Auth worker (never logs out active Admin; never stores password in Firestore)
-  const existing = await getDocs(
-    query(collection(db, 'citizens'), where('phone', '==', normalizedPhone), limit(1)),
-  );
-  if (!existing.empty) {
-    throw new Error('CITIZEN_PHONE_EXISTS');
+  // Fallback via secondary Auth worker (keeps Admin signed in; never stores password in Firestore)
+  const phoneVariants = buildPhoneVariants(normalizedPhone);
+  try {
+    const existing =
+      phoneVariants.length === 1
+        ? await getDocs(
+            query(collection(db, 'citizens'), where('phone', '==', phoneVariants[0]), limit(1)),
+          )
+        : await getDocs(
+            query(collection(db, 'citizens'), where('phone', 'in', phoneVariants), limit(1)),
+          );
+    if (!existing.empty) {
+      throw new Error('CITIZEN_PHONE_EXISTS');
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'CITIZEN_PHONE_EXISTS') {
+      throw error;
+    }
+    const rawMsg = error instanceof Error ? error.message : String(error || '');
+    if (rawMsg.includes('Missing or insufficient permissions') || rawMsg.includes('permission-denied')) {
+      throw new Error('ADMIN_UNAUTHORIZED');
+    }
   }
 
   const email = citizenPhoneToEmail(normalizedPhone);
@@ -1054,7 +1233,7 @@ export async function createCitizenAdmin(input: {
     if (code === 'auth/email-already-in-use') {
       throw new Error('CITIZEN_PHONE_EXISTS');
     }
-    throw err;
+    throw mapFirebaseAuthError(err);
   }
 
   const payload = {
@@ -1075,10 +1254,19 @@ export async function createCitizenAdmin(input: {
   try {
     await setDoc(doc(db, 'citizens', newUid), payload);
   } catch (error) {
+    const rawMsg = error instanceof Error ? error.message : String(error || '');
+    if (rawMsg.includes('Missing or insufficient permissions') || rawMsg.includes('permission-denied')) {
+      throw new Error('ADMIN_UNAUTHORIZED');
+    }
     handleFirestoreError(error, OperationType.CREATE, `citizens/${newUid}`);
   }
 
-  const linkedRequests = await linkMatchingRequestsForPhone(normalizedPhone, newUid);
+  let linkedRequests = 0;
+  try {
+    linkedRequests = await linkMatchingRequestsForPhone(normalizedPhone, newUid);
+  } catch {
+    linkedRequests = 0;
+  }
 
   return {
     citizen: {
@@ -1443,7 +1631,7 @@ export async function createAdminAccountOwner(input: {
     if (code === 'auth/email-already-in-use') {
       throw new Error('ADMIN_EMAIL_EXISTS');
     }
-    throw err;
+    throw mapFirebaseAuthError(err);
   }
 
   const payload = {

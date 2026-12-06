@@ -42,6 +42,27 @@ export interface AdminProfile {
   updatedAt?: string;
 }
 
+export type VoterCardStatus = 'محدثة' | 'غير محدثة' | 'لا توجد';
+
+export interface SupportersFormSubmission {
+  fullName: string;
+  motherName: string;
+  birthYear: string;
+  phone: string;
+  altPhone: string;
+  governorate: string;
+  district: string;
+  address: string;
+  nearestPoint: string;
+  occupation: string;
+  education: string;
+  voterCardStatus: VoterCardStatus;
+  voterCenterName: string;
+  familySupportersCount: string;
+  notes: string;
+  submittedAt: string;
+}
+
 export interface CitizenProfile {
   uid: string;
   phone: string;
@@ -53,6 +74,7 @@ export interface CitizenProfile {
   notes: string;
   status: 'فعال' | 'موقوف';
   createdBy?: string;
+  supportersForm?: SupportersFormSubmission;
   createdAt?: string;
   updatedAt?: string;
 }

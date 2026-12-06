@@ -11,7 +11,7 @@ type Env = {
   GOOGLE_SHEETS_SPREADSHEET_ID?: string;
 };
 
-const DEFAULT_SPREADSHEET_ID = '1HIxoBKiAd85XDhxe6wPF8BMVZuJXVwb8CWCNB_UrnoU';
+const LEGACY_TEST_SPREADSHEET_ID = '1HIxoBKiAd85XDhxe6wPF8BMVZuJXVwb8CWCNB_UrnoU';
 const ALLOWED_READONLY_ACTIONS = new Set([
   'lookupSheetByPhone',
   'lookupRequest',
@@ -214,9 +214,21 @@ export const onRequest = async (context: {
       }
 
       const rawSheetId = String(body.spreadsheetId || '').trim();
-      const spreadsheetId = SPREADSHEET_ID_REGEX.test(rawSheetId)
-        ? rawSheetId
-        : (env.GOOGLE_SHEETS_SPREADSHEET_ID || DEFAULT_SPREADSHEET_ID).trim();
+      const envSheetId = String(env.GOOGLE_SHEETS_SPREADSHEET_ID || '').trim();
+      const spreadsheetId =
+        SPREADSHEET_ID_REGEX.test(rawSheetId) &&
+        rawSheetId !== LEGACY_TEST_SPREADSHEET_ID
+          ? rawSheetId
+          : SPREADSHEET_ID_REGEX.test(envSheetId)
+            ? envSheetId
+            : '';
+
+      if (!spreadsheetId) {
+        return new Response(JSON.stringify({ ok: true, record: null }), {
+          status: 200,
+          headers,
+        });
+      }
 
       const sheetName = String(body.sheetName || '').trim().slice(0, 120);
       const url = new URL(

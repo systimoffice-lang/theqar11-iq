@@ -1342,6 +1342,11 @@ th {
   box-shadow: 0 28px 90px #001b17a8;
 }
 
+.modal-wide {
+  width: min(880px, 100%);
+  padding: 18px;
+}
+
 .modal-close {
   position: absolute;
   left: 15px;
@@ -1845,6 +1850,117 @@ th {
   flex-wrap: wrap;
 }
 
+/* Royal Supporters Form */
+.royal-supporters-card {
+  border: 1.5px solid #c8a44d;
+  box-shadow:
+    0 26px 65px rgba(3, 37, 30, 0.17),
+    inset 0 0 0 1px rgba(255, 250, 232, 0.7);
+}
+
+.royal-form {
+  display: grid;
+  gap: 20px;
+}
+
+.royal-form-intro {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(135deg, #07392e 0%, #0d4d3e 100%);
+  color: #f9f3e1;
+  border: 1px solid #c8a44d;
+  border-radius: 12px;
+  padding: 14px 18px;
+}
+
+.royal-form-intro svg {
+  color: #e5c66f;
+  flex-shrink: 0;
+}
+
+.royal-form-intro p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.royal-section-block {
+  background: #ffffff;
+  border: 1px solid #e4dcc4;
+  border-top: 3px solid #c8a44d;
+  border-radius: 13px;
+  padding: 18px 20px;
+  box-shadow: 0 6px 20px rgba(8, 50, 39, 0.04);
+}
+
+.royal-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px dashed rgba(200, 164, 77, 0.45);
+}
+
+.royal-section-title span {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #e7c86e, #b78d35);
+  color: #032522;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 900;
+  border: 1px solid #f7e4a3;
+  flex-shrink: 0;
+}
+
+.royal-section-title b {
+  font-size: 15px;
+  font-weight: 900;
+  color: #07382e;
+}
+
+.royal-form .field-label input,
+.royal-form .field-label select,
+.royal-form .field-label textarea {
+  border: 1px solid #d9d0b4;
+  background: #fffefb;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #083329;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.royal-form .field-label input:focus,
+.royal-form .field-label select:focus,
+.royal-form .field-label textarea:focus {
+  outline: none;
+  border-color: #b78d35;
+  box-shadow: 0 0 0 3px rgba(200, 164, 77, 0.18);
+}
+
+.royal-pledge-box {
+  background: linear-gradient(135deg, #fbf7ea 0%, #f5efdc 100%);
+  border: 1px solid #d7bf7c;
+  border-radius: 11px;
+  padding: 13px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #09392e;
+  cursor: pointer;
+}
+
+.royal-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 @media print {
   .topline,
   .header,
@@ -2035,5 +2151,11 @@ th {
   }
   .royal-card-foot {
     padding: 16px 18px 22px;
+  }
+  .royal-section-block {
+    padding: 14px 14px;
+  }
+  .modal-wide {
+    padding: 10px;
   }
 }

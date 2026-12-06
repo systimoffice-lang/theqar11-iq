@@ -5,9 +5,13 @@ import {
   BarChart3,
   CheckCircle2,
   ClipboardList,
+  Copy,
+  Crown,
   Database,
   Edit3,
   Eye,
+  EyeOff,
+  FileSpreadsheet,
   FileText,
   KeyRound,
   LayoutDashboard,
@@ -20,10 +24,12 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import {
   adminSignInWithEmail,
   adminSignInWithGoogle,
@@ -59,10 +65,16 @@ import {
   updateCitizenAdmin,
   updateRequestStatusAdmin,
 } from '../lib/portal-firestore';
+import { firebaseConfig } from '../lib/firebase';
 import {
   DEFAULT_INQUIRIES,
   DEFAULT_SPREADSHEET_ID,
+  LEGACY_TEST_SPREADSHEET_ID,
 } from '../data/defaultPortalData';
+import {
+  PINNED_NEW_INCLUSION_ROWS,
+  PINNED_NEW_INCLUSION_SHEET_KEY,
+} from '../data/pinnedNewInclusionSheet';
 import {
   REQUEST_STATUSES,
   type AdminProfile,
@@ -81,6 +93,7 @@ import {
 } from '../types/portal';
 import { AVAILABLE_ICON_NAMES, ServiceIcon } from './IconResolver';
 import { statusSlug } from './CitizenPortalView';
+import { RoyalSupportersForm } from './RoyalSupportersForm';
 
 type AdminTab =
   | 'stats'
@@ -159,12 +172,22 @@ export function AdminDashboard({
     notes: '',
   });
   const [savingCitizen, setSavingCitizen] = useState(false);
+  const [showCitizenCode, setShowCitizenCode] = useState(true);
+  const [citizenFormError, setCitizenFormError] = useState('');
+  const [citizenNeedsEmailProvider, setCitizenNeedsEmailProvider] = useState(false);
+  const [createdCitizenReceipt, setCreatedCitizenReceipt] = useState<{
+    fullName: string;
+    phone: string;
+    passcode: string;
+  } | null>(null);
   const [editingCitizen, setEditingCitizen] = useState<CitizenProfile | null>(
     null,
   );
   const [resetTarget, setResetTarget] = useState<CitizenProfile | null>(null);
   const [resetNewPass, setResetNewPass] = useState('');
   const [resettingPass, setResettingPass] = useState(false);
+  const [viewingSupportersCitizen, setViewingSupportersCitizen] =
+    useState<CitizenProfile | null>(null);
 
   // Services builder
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
@@ -239,6 +262,10 @@ export function AdminDashboard({
     role: 'admin' as 'admin' | 'super_admin',
   });
   const [creatingAdmin, setCreatingAdmin] = useState(false);
+  const [adminFormError, setAdminFormError] = useState('');
+  const [adminNeedsEmailProvider, setAdminNeedsEmailProvider] = useState(false);
+
+  const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
   const loadAllAdminData = async () => {
     if (!admin) return;
@@ -503,10 +530,20 @@ export function AdminDashboard({
     }
   };
 
+  const generateNumericPasscode = (): string => {
+    const bytes = new Uint32Array(1);
+    crypto.getRandomValues(bytes);
+    return String(100000 + (bytes[0] % 900000));
+  };
+
   const handleCreateCitizen = async (e: FormEvent) => {
     e.preventDefault();
     if (savingCitizen) return;
     setSavingCitizen(true);
+    setCitizenFormError('');
+    setCitizenNeedsEmailProvider(false);
+    setCreatedCitizenReceipt(null);
+    const assignedPasscode = newCitizen.password;
     try {
       const res = await createCitizenAdmin({
         phone: newCitizen.phone,
@@ -516,7 +553,12 @@ export function AdminDashboard({
         occupation: newCitizen.occupation,
         education: newCitizen.education,
         notes: newCitizen.notes,
-        password: newCitizen.password,
+        password: assignedPasscode,
+      });
+      setCreatedCitizenReceipt({
+        fullName: res.citizen.fullName,
+        phone: res.citizen.phone,
+        passcode: assignedPasscode,
       });
       setNewCitizen({
         fullName: '',
@@ -531,20 +573,47 @@ export function AdminDashboard({
       await loadAllAdminData();
       onNotice(
         res.linkedRequests > 0
-          ? `تم إنشاء حساب المواطن وربط ${res.linkedRequests} طلبات سابقة بحسابه.`
-          : 'تم إنشاء حساب المواطن في Firebase Auth وحفظ ملفه بأمان.',
+          ? `تم إنشاء حساب المواطن برقم الهاتف والرمز وربط ${res.linkedRequests} طلبات سابقة بحسابه.`
+          : 'تم إنشاء حساب المواطن برقم الهاتف والرمز وحفظ ملفه بأمان.',
       );
     } catch (error) {
-      const msg = error instanceof Error ? error.message : '';
+      const msg = error instanceof Error ? error.message : String(error || '');
+      let friendly = 'تعذر إنشاء حساب المواطن. يرجى التحقق من البيانات والمحاولة مجدداً.';
       if (msg === 'CITIZEN_PHONE_EXISTS') {
-        onNotice('رقم الهاتف مسجل مسبقاً لمواطن آخر.');
+        friendly = 'رقم الهاتف مسجل مسبقاً لحساب مواطن آخر في المنظومة.';
       } else if (msg === 'INVALID_PHONE') {
-        onNotice('رقم الهاتف غير صالح.');
+        friendly = 'رقم الهاتف غير صالح. يرجى إدخال رقم صحيح (7 إلى 15 رقماً).';
+      } else if (msg === 'INVALID_CITIZEN_DATA') {
+        friendly = 'يرجى إدخال اسم المواطن الكامل (حرفان على الأقل).';
       } else if (msg === 'PASSWORD_TOO_SHORT') {
-        onNotice('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
-      } else {
-        onNotice('تعذر إنشاء حساب المواطن. تأكد من تفعيل Email/Password في Firebase Console.');
+        friendly = 'الرمز السري يجب أن يتكون من 6 أرقام أو أحرف على الأقل.';
+      } else if (
+        msg === 'EMAIL_PASSWORD_DISABLED' ||
+        msg.includes('operation-not-allowed')
+      ) {
+        setCitizenNeedsEmailProvider(true);
+        friendly =
+          'تسجيل دخول المواطن يعتمد على رقم الهاتف والرمز فقط دون بريد إلكتروني، لكن Firebase تتطلب تفعيل مفتاح «Email/Password» لمرة واحدة داخل Firebase Console للسماح بإنشاء رموز الدخول.';
+      } else if (
+        msg === 'ADMIN_UNAUTHORIZED' ||
+        msg.includes('Missing or insufficient permissions') ||
+        msg.includes('permission-denied')
+      ) {
+        friendly =
+          'لا تملك صلاحية حفظ ملفات المواطنين في Cloud Firestore. سجّل الدخول بحساب إداري معتمد.';
+      } else if (
+        msg === 'NETWORK_ERROR' ||
+        msg.includes('network-request-failed')
+      ) {
+        friendly = 'تعذر الاتصال بخدمة Firebase Authentication. تحقق من اتصال الإنترنت.';
+      } else if (
+        msg === 'TOO_MANY_REQUESTS' ||
+        msg.includes('too-many-requests')
+      ) {
+        friendly = 'تم إرسال محاولات كثيرة متتالية. انتظر قليلاً ثم أعد المحاولة.';
       }
+      setCitizenFormError(friendly);
+      onNotice(friendly);
     } finally {
       setSavingCitizen(false);
     }
@@ -604,6 +673,89 @@ export function AdminDashboard({
     } finally {
       setResettingPass(false);
     }
+  };
+
+  const handleExportCitizensExcel = () => {
+    if (citizens.length === 0) {
+      onNotice('لا توجد حسابات مواطنين لتصديرها إلى إكسل.');
+      return;
+    }
+
+    const rows = citizens.map((c, index) => {
+      const sf = c.supportersForm;
+      return {
+        ت: index + 1,
+        'الاسم الكامل (الحساب)': c.fullName || '',
+        'اسم الأم (الحساب)': c.motherName || '',
+        'رقم الهاتف': c.phone || '',
+        'حالة الحساب': c.status || 'فعال',
+        'العنوان (الملف)': c.address || '',
+        'المهنة (الملف)': c.occupation || '',
+        'التحصيل الدراسي (الملف)': c.education || '',
+        'ملاحظات الإدارة': c.notes || '',
+        'حالة استمارة المحبين': sf ? 'مكتملة' : 'غير مملوءة',
+        'الاسم الرباعي (استمارة المحبين)': sf?.fullName || '',
+        'اسم الأم (استمارة المحبين)': sf?.motherName || '',
+        'سنة التولد': sf?.birthYear || '',
+        'رقم الهاتف البديل': sf?.altPhone || '',
+        المحافظة: sf?.governorate || '',
+        'القضاء / الناحية': sf?.district || '',
+        'عنوان السكن التفصيلي': sf?.address || '',
+        'أقرب نقطة دالة': sf?.nearestPoint || '',
+        'المهنة (استمارة المحبين)': sf?.occupation || '',
+        'التحصيل الدراسي (استمارة المحبين)': sf?.education || '',
+        'حالة بطاقة الناخب': sf?.voterCardStatus || '',
+        'اسم مركز الاقتراع': sf?.voterCenterName || '',
+        'عدد أفراد العائلة المؤيدين': sf?.familySupportersCount || '',
+        'ملاحظات المواطن (الاستمارة)': sf?.notes || '',
+        'تاريخ اعتماد الاستمارة': sf?.submittedAt
+          ? new Date(sf.submittedAt).toLocaleString('ar-IQ')
+          : '',
+        'تاريخ إنشاء الحساب': c.createdAt
+          ? new Date(c.createdAt).toLocaleString('ar-IQ')
+          : '',
+      };
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    worksheet['!views'] = [{ rightToLeft: true }];
+
+    const headers = Object.keys(rows[0] || {});
+    worksheet['!cols'] = headers.map((header) => {
+      const maxLen = Math.max(
+        header.length,
+        ...rows.map((r) => String(r[header as keyof typeof r] ?? '').length),
+      );
+      return { wch: Math.min(Math.max(maxLen + 4, 12), 40) };
+    });
+
+    const completedFormsCount = citizens.filter((c) => Boolean(c.supportersForm)).length;
+    const activeCount = citizens.filter((c) => c.status !== 'موقوف').length;
+    const summaryRows = [
+      { البيان: 'إجمالي حسابات المواطنين', القيمة: citizens.length },
+      { البيان: 'الحسابات الفعالة', القيمة: activeCount },
+      { البيان: 'الحسابات الموقوفة', القيمة: citizens.length - activeCount },
+      { البيان: 'استمارات المحبين المكتملة', القيمة: completedFormsCount },
+      { البيان: 'استمارات المحبين غير المملوءة', القيمة: citizens.length - completedFormsCount },
+      { البيان: 'تاريخ التصدير', القيمة: new Date().toLocaleString('ar-IQ') },
+    ];
+    const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
+    summarySheet['!views'] = [{ rightToLeft: true }];
+    summarySheet['!cols'] = [{ wch: 32 }, { wch: 24 }];
+
+    const workbook = XLSX.utils.book_new();
+    workbook.Workbook = { Views: [{ RTL: true }] };
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'حسابات المواطنين والمحبين');
+    XLSX.utils.book_append_sheet(workbook, summarySheet, 'ملخص إحصائي');
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(
+      workbook,
+      `بيانات-المواطنين-واستمارة-المحبين-${dateTag}.xlsx`,
+    );
+    onNotice(
+      `تم تحميل ملف إكسل (${citizens.length.toLocaleString('ar-IQ')} مواطن) متضمناً بيانات استمارة المحبين.`,
+    );
   };
 
   // Service Form Builder helpers
@@ -943,24 +1095,34 @@ export function AdminDashboard({
     e.preventDefault();
     if (creatingAdmin) return;
     setCreatingAdmin(true);
+    setAdminFormError('');
+    setAdminNeedsEmailProvider(false);
     try {
       const created = await createAdminAccountOwner(newAdmin);
       setAdminsList((prev) => [...prev, created]);
       setNewAdmin({ fullName: '', email: '', password: '', role: 'admin' });
       onNotice(`تم إنشاء حساب المدير (${created.email}) بنجاح.`);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : '';
+      const msg = error instanceof Error ? error.message : String(error || '');
+      let friendly = 'تعذر إضافة المدير. تأكد من صلاحيات المشرف العام.';
       if (msg === 'ADMIN_EMAIL_EXISTS') {
-        onNotice('هذا البريد الإلكتروني مسجل مسبقاً في Firebase Authentication.');
+        friendly = 'هذا البريد الإلكتروني مسجل مسبقاً في Firebase Authentication.';
+      } else if (msg === 'INVALID_EMAIL' || msg === 'INVALID_PHONE') {
+        friendly = 'يرجى إدخال بريد إلكتروني صحيح.';
       } else if (msg === 'PASSWORD_TOO_SHORT') {
-        onNotice('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
-      } else if (msg.includes('operation-not-allowed')) {
-        onNotice(
-          'يرجى تفعيل مزود Email/Password في Firebase Console لإنشاء حسابات بالبريد وكلمة المرور.',
-        );
-      } else {
-        onNotice('تعذر إضافة المدير. تأكد من صلاحيات المشرف العام.');
+        friendly = 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.';
+      } else if (
+        msg === 'EMAIL_PASSWORD_DISABLED' ||
+        msg.includes('operation-not-allowed')
+      ) {
+        setAdminNeedsEmailProvider(true);
+        friendly =
+          'يرجى تفعيل مزود «Email/Password» في Firebase Console لإضافة مدراء بالبريد وكلمة المرور.';
+      } else if (msg === 'NETWORK_ERROR' || msg.includes('network-request-failed')) {
+        friendly = 'تعذر الاتصال بخدمة Firebase Authentication. تحقق من اتصال الإنترنت.';
       }
+      setAdminFormError(friendly);
+      onNotice(friendly);
     } finally {
       setCreatingAdmin(false);
     }
@@ -1348,18 +1510,28 @@ export function AdminDashboard({
             <>
               <div className="admin-title">
                 <h2>حسابات المواطنين ({citizens.length.toLocaleString('ar-IQ')})</h2>
-                <button
-                  type="button"
-                  className="btn btn-light"
-                  onClick={() => void loadAllAdminData()}
-                >
-                  <RefreshCw size={15} />
-                  تحديث
-                </button>
+                <div className="editor-actions">
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={handleExportCitizensExcel}
+                  >
+                    <FileSpreadsheet size={15} />
+                    تصدير إكسل (Excel)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-light"
+                    onClick={() => void loadAllAdminData()}
+                  >
+                    <RefreshCw size={15} />
+                    تحديث
+                  </button>
+                </div>
               </div>
 
               <form className="editor-card" onSubmit={handleCreateCitizen}>
-                <h3>إنشاء حساب مواطن جديد (Firebase Auth + Firestore)</h3>
+                <h3>إنشاء حساب مواطن (الدخول برقم الهاتف والرمز المُعيّن من الإدارة)</h3>
                 <div className="form-grid-2">
                   <input
                     required
@@ -1379,22 +1551,52 @@ export function AdminDashboard({
                   <input
                     required
                     inputMode="tel"
+                    dir="ltr"
+                    style={{ textAlign: 'right' }}
                     value={newCitizen.phone}
                     onChange={(e) =>
                       setNewCitizen((p) => ({ ...p, phone: e.target.value }))
                     }
-                    placeholder="رقم الهاتف (اسم المستخدم للدخول) *"
+                    placeholder="رقم الهاتف (للدخول بدلاً عن البريد) *"
                   />
-                  <input
-                    required
-                    type="password"
-                    minLength={6}
-                    value={newCitizen.password}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, password: e.target.value }))
-                    }
-                    placeholder="كلمة المرور (6 أحرف فأكثر) *"
-                  />
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input
+                      required
+                      type={showCitizenCode ? 'text' : 'password'}
+                      minLength={6}
+                      value={newCitizen.password}
+                      onChange={(e) =>
+                        setNewCitizen((p) => ({ ...p, password: e.target.value }))
+                      }
+                      placeholder="الرمز السري للمواطن (6 أرقام/أحرف فأكثر) *"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-light"
+                      style={{ padding: '10px 10px' }}
+                      onClick={() => setShowCitizenCode((v) => !v)}
+                      title={showCitizenCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                      aria-label={showCitizenCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                    >
+                      {showCitizenCode ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      style={{ padding: '10px 12px' }}
+                      onClick={() => {
+                        setShowCitizenCode(true);
+                        setNewCitizen((p) => ({
+                          ...p,
+                          password: generateNumericPasscode(),
+                        }));
+                      }}
+                      title="توليد رمز سري تلقائي"
+                    >
+                      <Sparkles size={14} />
+                      توليد رمز
+                    </button>
+                  </div>
                   <input
                     value={newCitizen.address}
                     onChange={(e) =>
@@ -1430,12 +1632,70 @@ export function AdminDashboard({
                   disabled={savingCitizen}
                 >
                   <Plus size={16} />
-                  {savingCitizen ? 'جارٍ الإنشاء…' : 'إنشاء حساب المواطن'}
+                  {savingCitizen ? 'جارٍ الإنشاء…' : 'إنشاء حساب المواطن وتثبيت الرمز'}
                 </button>
+                {createdCitizenReceipt && (
+                  <div className="result-card" style={{ marginTop: 6 }}>
+                    <div className="result-head">
+                      <strong>
+                        تم إنشاء حساب {createdCitizenReceipt.fullName} بنجاح
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-light"
+                        style={{ padding: '6px 10px', fontSize: 12 }}
+                        onClick={() => {
+                          const text = `بوابة حركة الصادقون - مجموعة المركز\nرقم الهاتف للدخول: ${createdCitizenReceipt.phone}\nالرمز السري: ${createdCitizenReceipt.passcode}`;
+                          void navigator.clipboard
+                            .writeText(text)
+                            .then(() => onNotice('تم نسخ رقم الهاتف والرمز السري لتسليمه للمواطن.'))
+                            .catch(() => undefined);
+                        }}
+                      >
+                        <Copy size={14} />
+                        نسخ بيانات الدخول للمواطن
+                      </button>
+                    </div>
+                    <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                      رقم الهاتف:{' '}
+                      <b dir="ltr" className="tabular-nums">
+                        {createdCitizenReceipt.phone}
+                      </b>{' '}
+                      · الرمز السري:{' '}
+                      <b dir="ltr" className="tabular-nums">
+                        {createdCitizenReceipt.passcode}
+                      </b>
+                    </p>
+                  </div>
+                )}
+                {citizenFormError && (
+                  <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
+                    <div>{citizenFormError}</div>
+                    {citizenNeedsEmailProvider && (
+                      <div style={{ marginTop: 8 }}>
+                        <div>
+                          <b>خطوة التفعيل (مرة واحدة فقط — تستغرق 10 ثوانٍ):</b>
+                        </div>
+                        <div>
+                          1. افتح صفحة Sign-in method ← اختر <b>Email/Password</b> ← فعّل الخيار الأول <b>Enable</b> واضغط <b>Save</b>.
+                        </div>
+                        <a
+                          href={firebaseProvidersUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-gold"
+                          style={{ marginTop: 10, textDecoration: 'none' }}
+                        >
+                          فتح صفحة التفعيل في Firebase Console
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <p className="muted">
-                  تُحفظ كلمة المرور داخل Firebase Authentication فقط ولا تُخزن في
-                  Firestore إطلاقاً، ويتم ربط الطلبات السابقة المطابقة لرقم الهاتف
-                  تلقائياً.
+                  يسجل المواطن دخوله برقم الهاتف والرمز السري فقط (بدون بريد
+                  إلكتروني). لا يُخزن الرمز داخل Firestore وتُربط طلباته السابقة
+                  المطابقة لرقم الهاتف تلقائياً.
                 </p>
               </form>
 
@@ -1466,6 +1726,7 @@ export function AdminDashboard({
                         <th>العنوان</th>
                         <th>المهنة</th>
                         <th>الحالة</th>
+                        <th>استمارة المحبين</th>
                         <th>إجراءات</th>
                       </tr>
                     </thead>
@@ -1483,6 +1744,24 @@ export function AdminDashboard({
                             >
                               {person.status}
                             </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className={
+                                person.supportersForm
+                                  ? 'btn btn-gold'
+                                  : 'btn btn-light'
+                              }
+                              style={{ padding: '5px 10px', fontSize: 11 }}
+                              onClick={() => setViewingSupportersCitizen(person)}
+                              title="عرض استمارة المحبين الخاصة بالمواطن"
+                            >
+                              <Crown size={13} />
+                              {person.supportersForm
+                                ? 'مكتملة · عرض'
+                                : 'غير مملوءة'}
+                            </button>
                           </td>
                           <td>
                             <div className="editor-actions">
@@ -1504,10 +1783,10 @@ export function AdminDashboard({
                                   setResetTarget(person);
                                   setResetNewPass('');
                                 }}
-                                title="إعادة تعيين كلمة المرور"
+                                title="تغيير رمز الدخول"
                               >
                                 <KeyRound size={13} />
-                                كلمة المرور
+                                الرمز
                               </button>
                               <button
                                 type="button"
@@ -2121,32 +2400,54 @@ export function AdminDashboard({
                 </div>
 
                 {inqType === 'sheets_phone' && (
-                  <div className="form-grid-2" style={{ marginTop: 10 }}>
-                    <label className="field-label">
-                      <span>معرّف ملف Google Sheets (Spreadsheet ID)</span>
-                      <input
-                        dir="ltr"
-                        value={inqSpreadsheetId}
-                        onChange={(e) => setInqSpreadsheetId(e.target.value)}
-                        placeholder={DEFAULT_SPREADSHEET_ID}
-                      />
-                    </label>
-                    <label className="field-label">
-                      <span>اسم الورقة / التبويب (Sheet Name)</span>
-                      <input
-                        value={inqSheetName}
-                        onChange={(e) => setInqSheetName(e.target.value)}
-                        placeholder="الورقة1 أو الشمول الجديد أو العاطلين"
-                      />
-                    </label>
-                    <label className="field-label">
-                      <span>اسم عمود النقوصات</span>
-                      <input
-                        value={inqShortageColumn}
-                        onChange={(e) => setInqShortageColumn(e.target.value)}
-                        placeholder="النقوصات"
-                      />
-                    </label>
+                  <div style={{ marginTop: 10, display: 'grid', gap: 10 }}>
+                    <div className="form-grid-2">
+                      <label className="field-label">
+                        <span>معرّف ملف Google Sheets أو الشيت المثبّت</span>
+                        <input
+                          dir="ltr"
+                          value={inqSpreadsheetId}
+                          onChange={(e) => setInqSpreadsheetId(e.target.value)}
+                          placeholder={PINNED_NEW_INCLUSION_SHEET_KEY}
+                        />
+                      </label>
+                      <label className="field-label">
+                        <span>اسم الورقة / التبويب (Sheet Name)</span>
+                        <input
+                          value={inqSheetName}
+                          onChange={(e) => setInqSheetName(e.target.value)}
+                          placeholder="الورقة1"
+                        />
+                      </label>
+                      <label className="field-label">
+                        <span>اسم عمود النقوصات</span>
+                        <input
+                          value={inqShortageColumn}
+                          onChange={(e) => setInqShortageColumn(e.target.value)}
+                          placeholder="النقوصات"
+                        />
+                      </label>
+                      <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          onClick={() => {
+                            setInqSpreadsheetId(PINNED_NEW_INCLUSION_SHEET_KEY);
+                            setInqSheetName('الورقة1');
+                            setInqShortageColumn('النقوصات');
+                          }}
+                        >
+                          تثبيت شيت الشمول الجديد المعتمد ({PINNED_NEW_INCLUSION_ROWS.length} صف)
+                        </button>
+                      </div>
+                    </div>
+                    {(inqSpreadsheetId === PINNED_NEW_INCLUSION_SHEET_KEY ||
+                      inqSpreadsheetId === LEGACY_TEST_SPREADSHEET_ID ||
+                      !inqSpreadsheetId) && (
+                      <p className="muted" style={{ margin: 0 }}>
+                        الشيت المثبّت حالياً: بيانات «استعلام عن أسماء العاطلين - الشمول الجديد» ({PINNED_NEW_INCLUSION_ROWS.length} صفاً رسمياً مع عمود النقوصات والبحث برقم الهاتف مع الصفر أو بدونه).
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -2201,7 +2502,12 @@ export function AdminDashboard({
                       </b>
                       <small>
                         {inq.type === 'sheets_phone'
-                          ? `Google Sheets (${inq.sheetName || 'الورقة1'}) · رقم الهاتف حصراً`
+                          ? inq.spreadsheetId === PINNED_NEW_INCLUSION_SHEET_KEY ||
+                            (inq.id === 'unemployed-new-inclusion' &&
+                              (!inq.spreadsheetId ||
+                                inq.spreadsheetId === LEGACY_TEST_SPREADSHEET_ID))
+                            ? `شيت الشمول الجديد المثبّت (${PINNED_NEW_INCLUSION_ROWS.length} صف) · رقم الهاتف حصراً`
+                            : `Google Sheets (${inq.sheetName || 'الورقة1'}) · رقم الهاتف حصراً`
                           : inq.type === 'firebase_phone'
                             ? 'Firebase · رقم الهاتف حصراً'
                             : 'متابعة برقم الطلب'}
@@ -2223,7 +2529,11 @@ export function AdminDashboard({
                         setInqType(inq.type);
                         setInqIcon(inq.iconName || 'Users');
                         setInqSpreadsheetId(
-                          inq.spreadsheetId || DEFAULT_SPREADSHEET_ID,
+                          inq.id === 'unemployed-new-inclusion' &&
+                            (!inq.spreadsheetId ||
+                              inq.spreadsheetId === LEGACY_TEST_SPREADSHEET_ID)
+                            ? PINNED_NEW_INCLUSION_SHEET_KEY
+                            : inq.spreadsheetId || DEFAULT_SPREADSHEET_ID,
                         );
                         setInqSheetName(inq.sheetName || 'الورقة1');
                         setInqShortageColumn(inq.shortageColumn || 'النقوصات');
@@ -2578,6 +2888,22 @@ export function AdminDashboard({
                     <Plus size={16} />
                     {creatingAdmin ? 'جارٍ الإنشاء…' : 'إضافة المدير واعتماد صلاحيته'}
                   </button>
+                  {adminFormError && (
+                    <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
+                      <div>{adminFormError}</div>
+                      {adminNeedsEmailProvider && (
+                        <a
+                          href={firebaseProvidersUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-gold"
+                          style={{ marginTop: 10, textDecoration: 'none' }}
+                        >
+                          فتح صفحة تفعيل Email/Password في Firebase Console
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </form>
               )}
 
@@ -2814,7 +3140,7 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* Reset Citizen Password Modal */}
+      {/* Reset Citizen Passcode Modal */}
       {resetTarget && (
         <div className="modal-backdrop" onClick={() => setResetTarget(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -2826,21 +3152,35 @@ export function AdminDashboard({
               <X size={18} />
             </button>
             <span className="kicker">أمان حسابات المواطنين</span>
-            <h2>إعادة تعيين كلمة المرور</h2>
+            <h2>تعيين رمز دخول جديد للمواطن</h2>
             <p className="muted">
-              المواطن: <b>{resetTarget.fullName}</b> ({resetTarget.phone})
+              المواطن: <b>{resetTarget.fullName}</b> (رقم الهاتف:{' '}
+              <span dir="ltr" className="tabular-nums">
+                {resetTarget.phone}
+              </span>
+              )
             </p>
             <form onSubmit={handleResetPassword} className="request-form">
               <label>
-                <span>كلمة المرور الجديدة (6 أحرف على الأقل)</span>
-                <input
-                  required
-                  type="password"
-                  minLength={6}
-                  value={resetNewPass}
-                  onChange={(e) => setResetNewPass(e.target.value)}
-                  placeholder="أدخل كلمة المرور الجديدة"
-                />
+                <span>الرمز السري الجديد (6 أرقام/أحرف على الأقل)</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    required
+                    type="text"
+                    minLength={6}
+                    value={resetNewPass}
+                    onChange={(e) => setResetNewPass(e.target.value)}
+                    placeholder="أدخل الرمز الجديد للمواطن"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() => setResetNewPass(generateNumericPasscode())}
+                  >
+                    <Sparkles size={14} />
+                    توليد
+                  </button>
+                </div>
               </label>
               <button
                 type="submit"
@@ -2848,9 +3188,31 @@ export function AdminDashboard({
                 disabled={resettingPass}
               >
                 <KeyRound size={16} />
-                {resettingPass ? 'جارٍ التحديث…' : 'تحديث كلمة المرور في Firebase Auth'}
+                {resettingPass ? 'جارٍ التحديث…' : 'حفظ الرمز الجديد للمواطن'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* View Citizen Supporters Form Modal */}
+      {viewingSupportersCitizen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setViewingSupportersCitizen(null)}
+        >
+          <div
+            className="modal modal-wide"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="modal-close no-print"
+              onClick={() => setViewingSupportersCitizen(null)}
+            >
+              <X size={18} />
+            </button>
+            <RoyalSupportersForm citizen={viewingSupportersCitizen} readOnly />
           </div>
         </div>
       )}

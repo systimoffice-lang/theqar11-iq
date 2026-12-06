@@ -13,7 +13,12 @@ import {
   signOutPortal,
   syncMyCitizenRequestsViaFunction,
 } from '../lib/portal-firestore';
-import type { CitizenProfile, PortalRequest } from '../types/portal';
+import type {
+  CitizenProfile,
+  PortalRequest,
+  SupportersFormSubmission,
+} from '../types/portal';
+import { RoyalSupportersForm } from './RoyalSupportersForm';
 
 interface Props {
   citizen: CitizenProfile | null;
@@ -21,6 +26,7 @@ interface Props {
   onCitizenSignedIn: (profile: CitizenProfile, reqs: PortalRequest[]) => void;
   onCitizenSignedOut: () => void;
   onRequestsRefreshed: (reqs: PortalRequest[]) => void;
+  onSupportersFormSaved: (form: SupportersFormSubmission) => void;
   onOpenServices: () => void;
   onNotice: (msg: string) => void;
 }
@@ -31,18 +37,21 @@ export function CitizenPortalView({
   onCitizenSignedIn,
   onCitizenSignedOut,
   onRequestsRefreshed,
+  onSupportersFormSaved,
   onOpenServices,
   onNotice,
 }: Props) {
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     if (loading) return;
     setLoading(true);
+    setLoginError('');
     try {
       const profile = await citizenSignIn(phone, password);
       await syncMyCitizenRequestsViaFunction();
@@ -51,16 +60,27 @@ export function CitizenPortalView({
       onCitizenSignedIn(profile, myReqs);
       onNotice('تم تسجيل الدخول إلى ملفك الشخصي بنجاح.');
     } catch (error) {
-      const msg = error instanceof Error ? error.message : '';
+      const msg = error instanceof Error ? error.message : String(error || '');
+      let friendly = 'رقم الهاتف أو رمز الدخول غير صحيح.';
       if (msg === 'CITIZEN_SUSPENDED') {
-        onNotice('تم إيقاف هذا الحساب مؤقتاً. يرجى مراجعة الإدارة.');
+        friendly = 'تم إيقاف هذا الحساب مؤقتاً. يرجى مراجعة الإدارة.';
       } else if (msg === 'INVALID_PHONE') {
-        onNotice('رقم الهاتف غير صالح.');
+        friendly = 'رقم الهاتف غير صالح. يرجى إدخال رقم هاتف صحيح.';
       } else if (msg === 'CITIZEN_PROFILE_MISSING') {
-        onNotice('لم يتم العثور على ملف المواطن. يرجى مراجعة الإدارة.');
-      } else {
-        onNotice('رقم الهاتف أو رمز الدخول غير صحيح.');
+        friendly = 'لم يتم العثور على ملف المواطن. يرجى مراجعة الإدارة.';
+      } else if (
+        msg === 'EMAIL_PASSWORD_DISABLED' ||
+        msg.includes('operation-not-allowed')
+      ) {
+        friendly =
+          'تسجيل دخول المواطنين غير مفعّل حالياً (يتطلب تفعيل Email/Password من قبل الإدارة في Firebase Console).';
+      } else if (msg === 'NETWORK_ERROR' || msg.includes('network-request-failed')) {
+        friendly = 'تعذر الاتصال بالشبكة. تحقق من اتصال الإنترنت ثم أعد المحاولة.';
+      } else if (msg === 'TOO_MANY_REQUESTS' || msg.includes('too-many-requests')) {
+        friendly = 'تم إرسال محاولات كثيرة متتالية. انتظر قليلاً ثم أعد المحاولة.';
       }
+      setLoginError(friendly);
+      onNotice(friendly);
     } finally {
       setLoading(false);
     }
@@ -93,22 +113,27 @@ export function CitizenPortalView({
           <span className="kicker">بوابة المواطنين</span>
           <h1>تسجيل دخول المواطن</h1>
           <p>
-            استخدم رقم هاتفك المسجل ورمز الدخول للوصول إلى ملفك الشخصي ومتابعة
-            طلباتك فقط.
+            أدخل رقم هاتفك والرمز السري المُعيّن من الإدارة للوصول إلى ملفك
+            الشخصي ومتابعة طلباتك فقط.
           </p>
         </div>
         <div className="lookup-card login-card">
           <div className="lookup-icon">
             <Users size={26} />
           </div>
-          <h2>دخول المواطنين</h2>
+          <h2>دخول المواطنين برقم الهاتف</h2>
           <form onSubmit={handleLogin} className="login-form">
             <input
               required
               inputMode="tel"
+              dir="ltr"
+              style={{ textAlign: 'right' }}
               autoComplete="username"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                if (loginError) setLoginError('');
+              }}
               placeholder="رقم الهاتف (مثال: 07701234567)"
             />
             <input
@@ -116,8 +141,11 @@ export function CitizenPortalView({
               type="password"
               autoComplete="current-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="رمز الدخول"
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (loginError) setLoginError('');
+              }}
+              placeholder="الرمز السري للدخول"
             />
             <button
               className="btn btn-primary"
@@ -128,8 +156,14 @@ export function CitizenPortalView({
               {loading ? 'جارٍ التحقق…' : 'تسجيل الدخول'}
             </button>
           </form>
+          {loginError && (
+            <div className="login-error-box" role="alert">
+              {loginError}
+            </div>
+          )}
           <p className="muted" style={{ marginTop: 14 }}>
-            إذا لم تستلم بيانات الدخول، يرجى مراجعة الإدارة لتفعيل حسابك.
+            إذا لم تستلم رمز الدخول، يرجى مراجعة الإدارة لتعيين رمزك وتفعيل
+            حسابك.
           </p>
         </div>
       </main>
@@ -176,10 +210,24 @@ export function CitizenPortalView({
             <p>
               <b>ملاحظات:</b> {citizen.notes || '—'}
             </p>
+            <p>
+              <b>استمارة المحبين:</b>{' '}
+              <span
+                className={`status ${citizen.supportersForm ? 'status-ok' : 'status-pending'}`}
+              >
+                {citizen.supportersForm ? 'مكتملة ومحفوظة' : 'بانتظار التعبئة'}
+              </span>
+            </p>
           </div>
         </div>
 
-        <div className="admin-title">
+        <RoyalSupportersForm
+          citizen={citizen}
+          onUpdated={onSupportersFormSaved}
+          onNotice={onNotice}
+        />
+
+        <div className="admin-title" style={{ marginTop: 8 }}>
           <h2>طلباتي ومعاملاتي ({requests.length.toLocaleString('ar-IQ')})</h2>
           <div className="editor-actions">
             <button

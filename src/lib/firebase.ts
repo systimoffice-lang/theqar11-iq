@@ -156,8 +156,21 @@ export function isValidPhone(phone: string): boolean {
 }
 
 export function citizenPhoneToEmail(phone: string): string {
-  const normalized = normalizePhone(phone).replace(/\+/g, '');
-  return `c.${normalized}@citizens.theqar9.iq`;
+  const canonicalDisplay = formatDisplayPhone(phone).replace(/[^0-9]/g, '');
+  const fallbackDigits = normalizePhone(phone).replace(/[^0-9]/g, '');
+  const localPart = canonicalDisplay || fallbackDigits;
+  return `c.${localPart}@citizens.theqar9.iq`;
+}
+
+export function getCitizenPhoneAuthEmails(phone: string): string[] {
+  const candidates = new Set<string>();
+  const primary = citizenPhoneToEmail(phone);
+  if (primary !== 'c.@citizens.theqar9.iq') candidates.add(primary);
+  const rawDigits = normalizePhone(phone).replace(/[^0-9]/g, '');
+  if (rawDigits) candidates.add(`c.${rawDigits}@citizens.theqar9.iq`);
+  const stripped = canonicalPhone(phone);
+  if (stripped) candidates.add(`c.${stripped}@citizens.theqar9.iq`);
+  return Array.from(candidates);
 }
 
 export async function computeTrackerId(requestCode: string, phone: string): Promise<string> {

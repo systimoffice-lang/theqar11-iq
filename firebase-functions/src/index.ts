@@ -37,8 +37,30 @@ function normalizePhone(raw: string): string {
   return cleaned.replace(/[^0-9+]/g, '');
 }
 
+function canonicalPhone(raw: string): string {
+  let digits = normalizeDigits(raw).replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00964') && digits.length >= 12) {
+    digits = digits.slice(5);
+  } else if (digits.startsWith('964') && digits.length >= 12) {
+    digits = digits.slice(3);
+  }
+  return digits.replace(/^0+/, '');
+}
+
+function formatDisplayPhone(raw: string): string {
+  const canon = canonicalPhone(raw);
+  if (!canon) return String(raw || '').trim();
+  if (canon.length === 10 && canon.startsWith('7')) {
+    return `0${canon}`;
+  }
+  return normalizePhone(raw) || canon;
+}
+
 function citizenPhoneToEmail(phone: string): string {
-  return `c.${normalizePhone(phone).replace(/\+/g, '')}@citizens.theqar9.iq`;
+  const disp = formatDisplayPhone(phone).replace(/[^0-9]/g, '');
+  const fallback = normalizePhone(phone).replace(/[^0-9]/g, '');
+  return `c.${disp || fallback}@citizens.theqar9.iq`;
 }
 
 async function requireActiveAdmin(uid: string | undefined): Promise<void> {
@@ -122,7 +144,7 @@ export const createCitizenAccount = onCall(async (request) => {
   await requireActiveAdmin(request.auth?.uid);
 
   const data = request.data || {};
-  const phone = normalizePhone(String(data.phone || ''));
+  const phone = formatDisplayPhone(String(data.phone || '')).replace(/[^0-9+]/g, '').slice(0, 24);
   const fullName = String(data.fullName || '').trim().slice(0, 150);
   const password = String(data.password || '');
 
@@ -258,7 +280,7 @@ export const updateCitizenAccount = onCall(async (request) => {
     updates.notes = data.notes.trim().slice(0, 1000);
   }
   if (typeof data.phone === 'string') {
-    const p = normalizePhone(data.phone);
+    const p = formatDisplayPhone(data.phone).replace(/[^0-9+]/g, '').slice(0, 24);
     if (!/^[0-9+]{7,24}$/.test(p)) {
       throw new HttpsError('invalid-argument', 'رقم الهاتف غير صالح.');
     }
@@ -326,12 +348,15 @@ export const linkCitizenRequests = onCall(async (request) => {
     return { ok: true, linkedCount: 0 };
   }
 
-  const phone = normalizePhone(String(citizenSnap.data()?.phone || ''));
+  const phone = formatDisplayPhone(String(citizenSnap.data()?.phone || ''));
   if (!phone) return { ok: true, linkedCount: 0 };
+  const phoneVariants = Array.from(
+    new Set([phone, normalizePhone(phone), canonicalPhone(phone)].filter(Boolean)),
+  ).slice(0, 10);
 
   const reqs = await db
     .collection('requests')
-    .where('phone', '==', phone)
+    .where('phone', 'in', phoneVariants)
     .limit(100)
     .get();
 
@@ -368,12 +393,15 @@ export const onRequestCreated = onDocumentCreated(
     const data = snap.data();
     if (data.citizenUid) return;
 
-    const phone = normalizePhone(String(data.phone || ''));
+    const phone = formatDisplayPhone(String(data.phone || ''));
     if (!phone) return;
+    const phoneVariants = Array.from(
+      new Set([phone, normalizePhone(phone), canonicalPhone(phone)].filter(Boolean)),
+    ).slice(0, 10);
 
     const citizenSnap = await db
       .collection('citizens')
-      .where('phone', '==', phone)
+      .where('phone', 'in', phoneVariants)
       .limit(1)
       .get();
 

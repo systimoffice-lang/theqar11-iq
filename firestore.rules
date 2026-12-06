@@ -66,9 +66,36 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSupportersForm(form) {
+      return form is map
+        && form.keys().hasAll(['fullName', 'phone', 'governorate', 'district', 'address', 'submittedAt'])
+        && form.keys().hasOnly([
+          'fullName', 'motherName', 'birthYear', 'phone', 'altPhone',
+          'governorate', 'district', 'address', 'nearestPoint',
+          'occupation', 'education', 'voterCardStatus', 'voterCenterName',
+          'familySupportersCount', 'notes', 'submittedAt'
+        ])
+        && form.fullName is string && form.fullName.size() >= 2 && form.fullName.size() <= 150
+        && (!('motherName' in form) || (form.motherName is string && form.motherName.size() <= 150))
+        && (!('birthYear' in form) || (form.birthYear is string && form.birthYear.size() <= 20))
+        && form.phone is string && form.phone.size() >= 7 && form.phone.size() <= 24 && form.phone.matches('^[0-9+]+$')
+        && (!('altPhone' in form) || (form.altPhone is string && form.altPhone.size() <= 24))
+        && form.governorate is string && form.governorate.size() >= 2 && form.governorate.size() <= 80
+        && form.district is string && form.district.size() >= 1 && form.district.size() <= 120
+        && form.address is string && form.address.size() >= 2 && form.address.size() <= 300
+        && (!('nearestPoint' in form) || (form.nearestPoint is string && form.nearestPoint.size() <= 200))
+        && (!('occupation' in form) || (form.occupation is string && form.occupation.size() <= 120))
+        && (!('education' in form) || (form.education is string && form.education.size() <= 120))
+        && (!('voterCardStatus' in form) || (form.voterCardStatus is string && form.voterCardStatus in ['محدثة', 'غير محدثة', 'لا توجد']))
+        && (!('voterCenterName' in form) || (form.voterCenterName is string && form.voterCenterName.size() <= 150))
+        && (!('familySupportersCount' in form) || (form.familySupportersCount is string && form.familySupportersCount.size() <= 20))
+        && (!('notes' in form) || (form.notes is string && form.notes.size() <= 1000))
+        && form.submittedAt is string && form.submittedAt.size() >= 8 && form.submittedAt.size() <= 60;
+    }
+
     function isValidCitizen(data) {
       return data.keys().hasAll(['uid', 'phone', 'fullName', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'supportersForm', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
@@ -79,6 +106,7 @@ service cloud.firestore {
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
         && data.status in ['فعال', 'موقوف']
         && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
+        && (!('supportersForm' in data) || isValidSupportersForm(data.supportersForm))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -129,7 +157,7 @@ service cloud.firestore {
 
     function isValidPortalSetting(data) {
       return data.keys().hasAll(['title', 'subtitle', 'requestPrefix', 'sheetsInquiryEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'updatedAt'])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
         && data.subtitle is string && data.subtitle.size() <= 200
         && (!('regionLabel' in data) || (data.regionLabel is string && data.regionLabel.size() <= 120))
@@ -138,6 +166,29 @@ service cloud.firestore {
         && data.requestPrefix is string && data.requestPrefix.size() >= 2 && data.requestPrefix.size() <= 8 && data.requestPrefix.matches('^[A-Z0-9]+$')
         && data.sheetsInquiryEnabled is bool
         && (!('sheetsEndpointUrl' in data) || (data.sheetsEndpointUrl is string && data.sheetsEndpointUrl.size() <= 500))
+        && (!('servicesKicker' in data) || (data.servicesKicker is string && data.servicesKicker.size() <= 120))
+        && (!('servicesHeading' in data) || (data.servicesHeading is string && data.servicesHeading.size() <= 150))
+        && (!('servicesDescription' in data) || (data.servicesDescription is string && data.servicesDescription.size() <= 500))
+        && (!('servicesHomeCount' in data) || (data.servicesHomeCount is number && data.servicesHomeCount >= 1 && data.servicesHomeCount <= 24))
+        && (!('statsConfig' in data) || (data.statsConfig is map && data.statsConfig.keys().size() <= 20))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStatWidget(data) {
+      return data.keys().hasAll(['id', 'title', 'sourceType', 'countMode', 'accent', 'active', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'subtitle', 'sourceType', 'spreadsheetId', 'sheetName', 'countMode', 'shortageColumn', 'accent', 'active', 'order', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200))
+        && data.sourceType in ['google_sheet_count', 'pinned_sheet_count']
+        && (!('spreadsheetId' in data) || (data.spreadsheetId is string && data.spreadsheetId.size() <= 128))
+        && (!('sheetName' in data) || (data.sheetName is string && data.sheetName.size() <= 120))
+        && data.countMode in ['all_rows', 'without_shortage', 'with_shortage']
+        && (!('shortageColumn' in data) || (data.shortageColumn is string && data.shortageColumn.size() <= 120))
+        && data.accent in ['emerald', 'gold', 'amber', 'crimson']
+        && data.active is bool
+        && data.order is number
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -237,12 +288,24 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(citizenId)
-        && isAdmin()
         && isValidCitizen(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'updatedAt']);
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'supportersForm', 'updatedAt'])
+          )
+          || (
+            isActiveCitizen()
+            && request.auth.uid == citizenId
+            && incoming().phone == existing().phone
+            && incoming().status == existing().status
+            && ('supportersForm' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['supportersForm', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(citizenId) && isAdmin();
     }
 
@@ -416,6 +479,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'motherName', 'address', 'shortage', 'education', 'maritalStatus', 'updatedAt']);
       allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // Stat Widgets: Admin-configured dashboard counter cards (strictly admin-only).
+    match /stat_widgets/{widgetId} {
+      allow get: if isValidId(widgetId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(widgetId)
+        && isAdmin()
+        && isValidStatWidget(incoming())
+        && incoming().id == widgetId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(widgetId)
+        && isAdmin()
+        && isValidStatWidget(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'sourceType', 'spreadsheetId', 'sheetName', 'countMode', 'shortageColumn', 'accent', 'active', 'order', 'updatedAt']);
+      allow delete: if isValidId(widgetId) && isAdmin();
     }
   }
 }

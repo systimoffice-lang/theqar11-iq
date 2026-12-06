@@ -223,16 +223,15 @@ export default function App() {
           phoneLookupInput,
         );
       } else {
-        match = await lookupCitizenInSheetByPhone(
+        match = await lookupInquiryRecordInFirebase(
           selectedInquiry,
           phoneLookupInput,
-        );
+        ).catch(() => null);
         if (!match) {
-          // Optional fallback if Admin also stored supplemental Firebase records for this inquiry
-          match = await lookupInquiryRecordInFirebase(
+          match = await lookupCitizenInSheetByPhone(
             selectedInquiry,
             phoneLookupInput,
-          ).catch(() => null);
+          );
         }
       }
 
@@ -860,6 +859,11 @@ export default function App() {
             setPage('home');
           }}
           onRequestsRefreshed={(reqs) => setCitizenRequests(reqs)}
+          onSupportersFormSaved={(form) =>
+            setCitizenProfile((prev) =>
+              prev ? { ...prev, supportersForm: form } : prev,
+            )
+          }
           onOpenServices={() => setPage('services')}
           onNotice={setNotice}
         />

@@ -4,7 +4,14 @@ import {
   normalizeDigits,
   normalizePhone,
 } from './firebase';
-import { DEFAULT_SPREADSHEET_ID } from '../data/defaultPortalData';
+import {
+  DEFAULT_SPREADSHEET_ID,
+  LEGACY_TEST_SPREADSHEET_ID,
+} from '../data/defaultPortalData';
+import {
+  lookupPinnedNewInclusionByPhone,
+  PINNED_NEW_INCLUSION_SHEET_KEY,
+} from '../data/pinnedNewInclusionSheet';
 import type {
   CitizenSheetLookupResult,
   PortalInquiry,
@@ -12,6 +19,18 @@ import type {
 } from '../types/portal';
 
 const SPREADSHEET_ID_REGEX = /^[a-zA-Z0-9_-]{20,80}$/;
+
+export function isPinnedNewInclusionInquiry(inquiry: PortalInquiry): boolean {
+  const id = (inquiry.spreadsheetId || '').trim();
+  if (id === PINNED_NEW_INCLUSION_SHEET_KEY) return true;
+  if (
+    inquiry.id === 'unemployed-new-inclusion' &&
+    (!id || id === LEGACY_TEST_SPREADSHEET_ID)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function normalizeHeader(h: string): string {
   return String(h || '')
@@ -160,9 +179,10 @@ async function directGoogleSheetLookupByPhone(
   if (targetCanon.length < 7) return null;
 
   const rawId = (inquiry.spreadsheetId || '').trim();
-  const spreadsheetId = SPREADSHEET_ID_REGEX.test(rawId)
-    ? rawId
-    : DEFAULT_SPREADSHEET_ID;
+  if (!SPREADSHEET_ID_REGEX.test(rawId) || rawId === LEGACY_TEST_SPREADSHEET_ID) {
+    return null;
+  }
+  const spreadsheetId = rawId;
 
   const url = new URL(
     `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq`,
@@ -255,6 +275,20 @@ export async function lookupCitizenInSheetByPhone(
     throw new Error('INVALID_PHONE');
   }
 
+  // Use the pinned official New Inclusion sheet when configured or defaulted
+  if (isPinnedNewInclusionInquiry(inquiry)) {
+    return lookupPinnedNewInclusionByPhone(
+      inquiry,
+      phone,
+      isMeaningfulShortage,
+    );
+  }
+
+  const rawSheetId = (inquiry.spreadsheetId || '').trim();
+  if (!SPREADSHEET_ID_REGEX.test(rawSheetId)) {
+    return null;
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 7000);
   try {
@@ -265,7 +299,7 @@ export async function lookupCitizenInSheetByPhone(
       body: JSON.stringify({
         action: 'lookupSheetByPhone',
         phone: canon,
-        spreadsheetId: inquiry.spreadsheetId || DEFAULT_SPREADSHEET_ID,
+        spreadsheetId: rawSheetId || DEFAULT_SPREADSHEET_ID,
         sheetName: inquiry.sheetName || '',
         shortageColumn: inquiry.shortageColumn || 'النقوصات',
       }),
