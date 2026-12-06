@@ -14,6 +14,7 @@ type Env = {
 const LEGACY_TEST_SPREADSHEET_ID = '1HIxoBKiAd85XDhxe6wPF8BMVZuJXVwb8CWCNB_UrnoU';
 const ALLOWED_READONLY_ACTIONS = new Set([
   'lookupSheetByPhone',
+  'countSheetRows',
   'lookupRequest',
   'check',
   'shortages',
@@ -325,6 +326,83 @@ export const onRequest = async (context: {
         status: 200,
         headers,
       });
+    }
+
+    if (body.action === 'countSheetRows') {
+      const rawSheetId = String(body.spreadsheetId || '').trim();
+      const envSheetId = String(env.GOOGLE_SHEETS_SPREADSHEET_ID || '').trim();
+      const spreadsheetId =
+        SPREADSHEET_ID_REGEX.test(rawSheetId) &&
+        rawSheetId !== LEGACY_TEST_SPREADSHEET_ID
+          ? rawSheetId
+          : SPREADSHEET_ID_REGEX.test(envSheetId)
+            ? envSheetId
+            : '';
+
+      if (!spreadsheetId) {
+        return new Response(
+          JSON.stringify({ ok: false, error: 'INVALID_SPREADSHEET_ID' }),
+          { status: 400, headers },
+        );
+      }
+
+      const sheetName = String(body.sheetName || '').trim().slice(0, 120);
+      const url = new URL(
+        `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq`,
+      );
+      url.searchParams.set('tqx', 'out:json');
+      if (sheetName) {
+        url.searchParams.set('sheet', sheetName);
+      }
+
+      const gvizRes = await fetch(url.toString(), { redirect: 'follow' });
+      if (!gvizRes.ok) {
+        return new Response(
+          JSON.stringify({ ok: false, error: 'SHEET_UNAVAILABLE' }),
+          { status: 502, headers },
+        );
+      }
+
+      const rawText = await gvizRes.text();
+      const match = rawText.match(/setResponse\(([\s\S]+)\);?/);
+      if (!match) {
+        return new Response(
+          JSON.stringify({ ok: false, error: 'SHEET_PARSE_ERROR' }),
+          { status: 502, headers },
+        );
+      }
+
+      const parsed = JSON.parse(match[1]) as { table?: GvizTable };
+      const cols = parsed.table?.cols || [];
+      let rows = parsed.table?.rows || [];
+      let headerLabels = cols.map((c) => String(c.label || '').trim());
+
+      if (headerLabels.every((h) => !h) && rows.length > 0) {
+        headerLabels = (rows[0]?.c || []).map((cell) => extractCellString(cell));
+        rows = rows.slice(1);
+      }
+
+      const shortageCol = findColumnIndex(
+        headerLabels,
+        String(body.shortageColumn || ''),
+        'shortage',
+      );
+      const nonEmptyRows = rows.filter((r) =>
+        (r.c || []).some((cell) => extractCellString(cell).length > 0),
+      );
+      const total = nonEmptyRows.length;
+      const shortage =
+        shortageCol >= 0
+          ? nonEmptyRows.filter((r) =>
+              isMeaningfulShortage(extractCellString((r.c || [])[shortageCol])),
+            ).length
+          : 0;
+      const complete = Math.max(0, total - shortage);
+
+      return new Response(
+        JSON.stringify({ ok: true, total, complete, shortage }),
+        { status: 200, headers },
+      );
     }
 
     const candidateEndpoint =

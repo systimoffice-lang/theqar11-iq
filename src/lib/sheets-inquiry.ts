@@ -10,15 +10,23 @@ import {
 } from '../data/defaultPortalData';
 import {
   lookupPinnedNewInclusionByPhone,
+  PINNED_NEW_INCLUSION_ROWS,
   PINNED_NEW_INCLUSION_SHEET_KEY,
 } from '../data/pinnedNewInclusionSheet';
 import type {
   CitizenSheetLookupResult,
   PortalInquiry,
   RequestTrackerResult,
+  StatWidget,
 } from '../types/portal';
 
 const SPREADSHEET_ID_REGEX = /^[a-zA-Z0-9_-]{20,80}$/;
+
+export function extractSpreadsheetId(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,80})/);
+  return match ? match[1] : trimmed;
+}
 
 export function isPinnedNewInclusionInquiry(inquiry: PortalInquiry): boolean {
   const id = (inquiry.spreadsheetId || '').trim();
@@ -171,6 +179,139 @@ function findColumnIndex(
   return norm.findIndex((h) => h === 'ت' || h === 'التسلسل');
 }
 
+export interface SheetWidgetCountResult {
+  matchedCount: number;
+  total: number;
+  complete: number;
+  shortage: number;
+}
+
+export async function countStatWidgetRows(
+  widget: StatWidget,
+): Promise<SheetWidgetCountResult> {
+  const cleanId = extractSpreadsheetId(widget.spreadsheetId);
+  if (
+    widget.sourceType === 'pinned_sheet_count' ||
+    cleanId === PINNED_NEW_INCLUSION_SHEET_KEY
+  ) {
+    const total = PINNED_NEW_INCLUSION_ROWS.length;
+    const shortage = PINNED_NEW_INCLUSION_ROWS.filter((r) =>
+      isMeaningfulShortage(r.shortage),
+    ).length;
+    const complete = total - shortage;
+    const matchedCount =
+      widget.countMode === 'with_shortage'
+        ? shortage
+        : widget.countMode === 'without_shortage'
+          ? complete
+          : total;
+    return { matchedCount, total, complete, shortage };
+  }
+
+  if (!SPREADSHEET_ID_REGEX.test(cleanId)) {
+    throw new Error('INVALID_SHEET_ID');
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 9000);
+
+  try {
+    try {
+      const apiRes = await fetch('/api/sheets-inquiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          action: 'countSheetRows',
+          spreadsheetId: cleanId,
+          sheetName: widget.sheetName || '',
+          shortageColumn: widget.shortageColumn || 'النقوصات',
+        }),
+      });
+      const ct = apiRes.headers.get('content-type') || '';
+      if (apiRes.ok && ct.includes('application/json')) {
+        const data = (await apiRes.json().catch(() => null)) as {
+          ok?: boolean;
+          total?: number;
+          complete?: number;
+          shortage?: number;
+        } | null;
+        if (data?.ok && typeof data.total === 'number') {
+          const total = data.total;
+          const shortage = Number(data.shortage ?? 0);
+          const complete = Number(data.complete ?? Math.max(0, total - shortage));
+          const matchedCount =
+            widget.countMode === 'with_shortage'
+              ? shortage
+              : widget.countMode === 'without_shortage'
+                ? complete
+                : total;
+          return { matchedCount, total, complete, shortage };
+        }
+      }
+    } catch {
+      // Fallback to direct Google Sheets gviz/tq
+    }
+
+    const url = new URL(
+      `https://docs.google.com/spreadsheets/d/${cleanId}/gviz/tq`,
+    );
+    url.searchParams.set('tqx', 'out:json');
+    if (widget.sheetName?.trim()) {
+      url.searchParams.set('sheet', widget.sheetName.trim());
+    }
+
+    const res = await fetch(url.toString(), { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error('SHEET_UNAVAILABLE');
+    }
+    const rawText = await res.text();
+    const match = rawText.match(/setResponse\(([\s\S]+)\);?/);
+    if (!match) {
+      throw new Error('SHEET_PARSE_ERROR');
+    }
+
+    const parsed = JSON.parse(match[1]) as { table?: GvizTable };
+    const cols = parsed.table?.cols || [];
+    let rows = parsed.table?.rows || [];
+    let headerLabels = cols.map((c) => String(c.label || '').trim());
+
+    if (headerLabels.every((h) => !h) && rows.length > 0) {
+      headerLabels = (rows[0]?.c || []).map((cell) => extractCellString(cell));
+      rows = rows.slice(1);
+    }
+
+    const shortageCol = findColumnIndex(
+      headerLabels,
+      widget.shortageColumn || 'النقوصات',
+      'shortage',
+    );
+
+    const nonEmptyRows = rows.filter((r) =>
+      (r.c || []).some((cell) => extractCellString(cell).length > 0),
+    );
+
+    const total = nonEmptyRows.length;
+    let shortage = 0;
+    if (shortageCol >= 0) {
+      shortage = nonEmptyRows.filter((r) =>
+        isMeaningfulShortage(extractCellString((r.c || [])[shortageCol])),
+      ).length;
+    }
+    const complete = Math.max(0, total - shortage);
+    const matchedCount =
+      widget.countMode === 'with_shortage'
+        ? shortage
+        : widget.countMode === 'without_shortage'
+          ? complete
+          : total;
+
+    return { matchedCount, total, complete, shortage };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function directGoogleSheetLookupByPhone(
   inquiry: PortalInquiry,
   phone: string,
@@ -178,7 +319,7 @@ async function directGoogleSheetLookupByPhone(
   const targetCanon = canonicalPhone(phone);
   if (targetCanon.length < 7) return null;
 
-  const rawId = (inquiry.spreadsheetId || '').trim();
+  const rawId = extractSpreadsheetId(inquiry.spreadsheetId || '');
   if (!SPREADSHEET_ID_REGEX.test(rawId) || rawId === LEGACY_TEST_SPREADSHEET_ID) {
     return null;
   }
@@ -284,7 +425,7 @@ export async function lookupCitizenInSheetByPhone(
     );
   }
 
-  const rawSheetId = (inquiry.spreadsheetId || '').trim();
+  const rawSheetId = extractSpreadsheetId(inquiry.spreadsheetId || '');
   if (!SPREADSHEET_ID_REGEX.test(rawSheetId)) {
     return null;
   }

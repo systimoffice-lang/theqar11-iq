@@ -48,12 +48,18 @@ import {
   DEFAULT_PUBLIC_SETTINGS,
   DEFAULT_SECTIONS,
   DEFAULT_SERVICES,
+  DEFAULT_STAT_WIDGETS,
+  DEFAULT_STATS_CONFIG,
 } from '../data/defaultPortalData';
-import { isMeaningfulShortage } from './sheets-inquiry';
+import {
+  extractSpreadsheetId,
+  isMeaningfulShortage,
+} from './sheets-inquiry';
 import type {
   AdminProfile,
   CitizenProfile,
   CitizenSheetLookupResult,
+  DashboardStatsConfig,
   InquiryRecord,
   InquiryType,
   NewsItem,
@@ -66,6 +72,10 @@ import type {
   RequestStatus,
   RequestTrackerResult,
   ServiceField,
+  StatWidget,
+  StatWidgetAccent,
+  StatWidgetCountMode,
+  StatWidgetSourceType,
   SupportersFormSubmission,
   VoterCardStatus,
 } from '../types/portal';
@@ -381,12 +391,21 @@ export async function loadPublicSettings(): Promise<PortalSettingsPublic> {
     const snap = await getDoc(doc(db, 'portal_settings', 'public'));
     if (!snap.exists()) return DEFAULT_PUBLIC_SETTINGS;
     const d = snap.data();
+    const rawHomeCount = Number(d.servicesHomeCount ?? DEFAULT_PUBLIC_SETTINGS.servicesHomeCount);
+    const servicesHomeCount = Number.isFinite(rawHomeCount)
+      ? Math.min(24, Math.max(1, Math.round(rawHomeCount)))
+      : DEFAULT_PUBLIC_SETTINGS.servicesHomeCount;
     return {
       title: d.title || DEFAULT_PUBLIC_SETTINGS.title,
       subtitle: d.subtitle || DEFAULT_PUBLIC_SETTINGS.subtitle,
       regionLabel: d.regionLabel || DEFAULT_PUBLIC_SETTINGS.regionLabel,
       heroEyebrow: d.heroEyebrow || DEFAULT_PUBLIC_SETTINGS.heroEyebrow,
       heroDescription: d.heroDescription || DEFAULT_PUBLIC_SETTINGS.heroDescription,
+      servicesKicker: d.servicesKicker || DEFAULT_PUBLIC_SETTINGS.servicesKicker,
+      servicesHeading: d.servicesHeading || DEFAULT_PUBLIC_SETTINGS.servicesHeading,
+      servicesDescription:
+        d.servicesDescription || DEFAULT_PUBLIC_SETTINGS.servicesDescription,
+      servicesHomeCount,
       requestPrefix: d.requestPrefix || DEFAULT_PUBLIC_SETTINGS.requestPrefix,
       sheetsInquiryEnabled:
         typeof d.sheetsInquiryEnabled === 'boolean'
@@ -912,6 +931,7 @@ export async function listAllServicesAdmin(): Promise<PortalService[]> {
   const path = 'services';
   try {
     const snap = await getDocs(query(collection(db, path), limit(100)));
+    if (snap.empty) return DEFAULT_SERVICES;
     return snap.docs
       .map((d) => {
         const data = d.data();
@@ -952,8 +972,10 @@ export async function saveServiceAdmin(
   }));
 
   try {
-    if (isNew) {
-      await setDoc(doc(db, 'services', id), {
+    const ref = doc(db, 'services', id);
+    const existing = await getDoc(ref);
+    if (isNew || !existing.exists()) {
+      await setDoc(ref, {
         id,
         title: service.title.trim().slice(0, 150),
         desc: service.desc.trim().slice(0, 500),
@@ -966,7 +988,7 @@ export async function saveServiceAdmin(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(doc(db, 'services', id), {
+      await updateDoc(ref, {
         title: service.title.trim().slice(0, 150),
         desc: service.desc.trim().slice(0, 500),
         iconName: (service.iconName || 'FileText').slice(0, 40),
@@ -1371,6 +1393,7 @@ export async function listAllNewsAdmin(): Promise<NewsItem[]> {
   const path = 'news';
   try {
     const snap = await getDocs(query(collection(db, path), limit(100)));
+    if (snap.empty) return DEFAULT_NEWS;
     return snap.docs
       .map((d) => {
         const data = d.data();
@@ -1399,8 +1422,10 @@ export async function saveNewsAdmin(
   const id = sanitizeId(item.id, 'news');
   const path = `news/${id}`;
   try {
-    if (isNew) {
-      await setDoc(doc(db, 'news', id), {
+    const ref = doc(db, 'news', id);
+    const existing = await getDoc(ref);
+    if (isNew || !existing.exists()) {
+      await setDoc(ref, {
         id,
         title: item.title.trim().slice(0, 200),
         body: item.body.trim().slice(0, 5000),
@@ -1412,7 +1437,7 @@ export async function saveNewsAdmin(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(doc(db, 'news', id), {
+      await updateDoc(ref, {
         title: item.title.trim().slice(0, 200),
         body: item.body.trim().slice(0, 5000),
         date: item.date || new Date().toISOString().slice(0, 10),
@@ -1443,6 +1468,7 @@ export async function listAllSectionsAdmin(): Promise<PortalSection[]> {
   const path = 'sections';
   try {
     const snap = await getDocs(query(collection(db, path), limit(50)));
+    if (snap.empty) return DEFAULT_SECTIONS;
     return snap.docs
       .map((d) => {
         const data = d.data();
@@ -1475,8 +1501,10 @@ export async function saveSectionAdmin(
     .slice(0, 20);
 
   try {
-    if (isNew) {
-      await setDoc(doc(db, 'sections', id), {
+    const ref = doc(db, 'sections', id);
+    const existing = await getDoc(ref);
+    if (isNew || !existing.exists()) {
+      await setDoc(ref, {
         id,
         title: section.title.trim().slice(0, 150),
         description: section.description.trim().slice(0, 1000),
@@ -1487,7 +1515,7 @@ export async function saveSectionAdmin(
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(doc(db, 'sections', id), {
+      await updateDoc(ref, {
         title: section.title.trim().slice(0, 150),
         description: section.description.trim().slice(0, 1000),
         items: cleanItems,
@@ -1514,15 +1542,57 @@ export async function deleteSectionAdmin(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Portal Settings & Admins Management
+// Portal Settings & Stat Widgets Management
 // ---------------------------------------------------------------------------
+
+function normalizeStatsConfig(raw: unknown): DashboardStatsConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    showTotalRequests:
+      typeof obj.showTotalRequests === 'boolean'
+        ? obj.showTotalRequests
+        : DEFAULT_STATS_CONFIG.showTotalRequests,
+    showPendingRequests:
+      typeof obj.showPendingRequests === 'boolean'
+        ? obj.showPendingRequests
+        : DEFAULT_STATS_CONFIG.showPendingRequests,
+    showApprovedRequests:
+      typeof obj.showApprovedRequests === 'boolean'
+        ? obj.showApprovedRequests
+        : DEFAULT_STATS_CONFIG.showApprovedRequests,
+    showRejectedRequests:
+      typeof obj.showRejectedRequests === 'boolean'
+        ? obj.showRejectedRequests
+        : DEFAULT_STATS_CONFIG.showRejectedRequests,
+    showActiveCitizens:
+      typeof obj.showActiveCitizens === 'boolean'
+        ? obj.showActiveCitizens
+        : DEFAULT_STATS_CONFIG.showActiveCitizens,
+    showSuspendedCitizens:
+      typeof obj.showSuspendedCitizens === 'boolean'
+        ? obj.showSuspendedCitizens
+        : DEFAULT_STATS_CONFIG.showSuspendedCitizens,
+    showSupportersForms:
+      typeof obj.showSupportersForms === 'boolean'
+        ? obj.showSupportersForms
+        : DEFAULT_STATS_CONFIG.showSupportersForms,
+    showActiveServices:
+      typeof obj.showActiveServices === 'boolean'
+        ? obj.showActiveServices
+        : DEFAULT_STATS_CONFIG.showActiveServices,
+    showNewsAndSections:
+      typeof obj.showNewsAndSections === 'boolean'
+        ? obj.showNewsAndSections
+        : DEFAULT_STATS_CONFIG.showNewsAndSections,
+  };
+}
 
 export async function loadIntegrationSettingsAdmin(): Promise<PortalSettingsIntegration> {
   const pub = await loadPublicSettings();
   try {
     const snap = await getDoc(doc(db, 'portal_settings', 'integration'));
     if (!snap.exists()) {
-      return { ...pub, sheetsEndpointUrl: '' };
+      return { ...pub, sheetsEndpointUrl: '', statsConfig: DEFAULT_STATS_CONFIG };
     }
     const d = snap.data();
     return {
@@ -1532,6 +1602,7 @@ export async function loadIntegrationSettingsAdmin(): Promise<PortalSettingsInte
           ? d.sheetsInquiryEnabled
           : pub.sheetsInquiryEnabled,
       sheetsEndpointUrl: String(d.sheetsEndpointUrl || ''),
+      statsConfig: normalizeStatsConfig(d.statsConfig),
       updatedAt: toIsoString(d.updatedAt),
     };
   } catch (error) {
@@ -1549,28 +1620,41 @@ export async function savePortalSettingsAdmin(
   const batch = writeBatch(db);
   const cleanPrefix =
     settings.requestPrefix.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'SQ';
+  const cleanHomeCount = Number.isFinite(Number(settings.servicesHomeCount))
+    ? Math.min(24, Math.max(1, Math.round(Number(settings.servicesHomeCount))))
+    : 3;
+  const cleanStatsConfig = normalizeStatsConfig(settings.statsConfig);
 
-  batch.set(doc(db, 'portal_settings', 'public'), {
+  const sharedPublic = {
     title: settings.title.trim().slice(0, 150),
     subtitle: settings.subtitle.trim().slice(0, 200),
     regionLabel: settings.regionLabel.trim().slice(0, 120),
     heroEyebrow: settings.heroEyebrow.trim().slice(0, 120),
     heroDescription: settings.heroDescription.trim().slice(0, 500),
+    servicesKicker:
+      settings.servicesKicker.trim().slice(0, 120) ||
+      DEFAULT_PUBLIC_SETTINGS.servicesKicker,
+    servicesHeading:
+      settings.servicesHeading.trim().slice(0, 150) ||
+      DEFAULT_PUBLIC_SETTINGS.servicesHeading,
+    servicesDescription:
+      settings.servicesDescription.trim().slice(0, 500) ||
+      DEFAULT_PUBLIC_SETTINGS.servicesDescription,
+    servicesHomeCount: cleanHomeCount,
     requestPrefix: cleanPrefix,
     sheetsInquiryEnabled: Boolean(settings.sheetsInquiryEnabled),
+  };
+
+  batch.set(doc(db, 'portal_settings', 'public'), {
+    ...sharedPublic,
     sheetsEndpointUrl: '',
     updatedAt: serverTimestamp(),
   });
 
   batch.set(doc(db, 'portal_settings', 'integration'), {
-    title: settings.title.trim().slice(0, 150),
-    subtitle: settings.subtitle.trim().slice(0, 200),
-    regionLabel: settings.regionLabel.trim().slice(0, 120),
-    heroEyebrow: settings.heroEyebrow.trim().slice(0, 120),
-    heroDescription: settings.heroDescription.trim().slice(0, 500),
-    requestPrefix: cleanPrefix,
-    sheetsInquiryEnabled: Boolean(settings.sheetsInquiryEnabled),
+    ...sharedPublic,
     sheetsEndpointUrl: settings.sheetsEndpointUrl.trim().slice(0, 500),
+    statsConfig: cleanStatsConfig,
     updatedAt: serverTimestamp(),
   });
 
@@ -1578,6 +1662,108 @@ export async function savePortalSettingsAdmin(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'portal_settings');
+  }
+}
+
+export async function listStatWidgetsAdmin(): Promise<StatWidget[]> {
+  const path = 'stat_widgets';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    if (snap.empty) return DEFAULT_STAT_WIDGETS;
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const sourceType: StatWidgetSourceType =
+          data.sourceType === 'pinned_sheet_count'
+            ? 'pinned_sheet_count'
+            : 'google_sheet_count';
+        const countMode: StatWidgetCountMode =
+          data.countMode === 'without_shortage' || data.countMode === 'with_shortage'
+            ? data.countMode
+            : 'all_rows';
+        const accent: StatWidgetAccent =
+          data.accent === 'gold' ||
+          data.accent === 'amber' ||
+          data.accent === 'crimson'
+            ? data.accent
+            : 'emerald';
+        return {
+          id: d.id,
+          title: String(data.title || ''),
+          subtitle: String(data.subtitle || ''),
+          sourceType,
+          spreadsheetId: String(data.spreadsheetId || ''),
+          sheetName: String(data.sheetName || ''),
+          countMode,
+          shortageColumn: String(data.shortageColumn || 'النقوصات'),
+          accent,
+          active: Boolean(data.active),
+          order: Number(data.order ?? 1),
+          createdAt: toIsoString(data.createdAt),
+          updatedAt: toIsoString(data.updatedAt),
+        };
+      })
+      .sort((a, b) => a.order - b.order);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveStatWidgetAdmin(
+  widget: Omit<StatWidget, 'createdAt' | 'updatedAt'>,
+  isNew: boolean,
+): Promise<void> {
+  const id = sanitizeId(widget.id || widget.title, 'stat');
+  const path = `stat_widgets/${id}`;
+  const cleanTitle = widget.title.trim().slice(0, 160);
+  if (cleanTitle.length < 2) {
+    throw new Error('INVALID_STAT_TITLE');
+  }
+
+  const cleanSpreadsheetId = extractSpreadsheetId(widget.spreadsheetId || '').slice(
+    0,
+    128,
+  );
+  const payload = {
+    title: cleanTitle,
+    subtitle: (widget.subtitle || '').trim().slice(0, 200),
+    sourceType: widget.sourceType,
+    spreadsheetId: cleanSpreadsheetId,
+    sheetName: (widget.sheetName || '').trim().slice(0, 120),
+    countMode: widget.countMode,
+    shortageColumn: (widget.shortageColumn || 'النقوصات').trim().slice(0, 120),
+    accent: widget.accent,
+    active: Boolean(widget.active),
+    order: Number(widget.order || 1),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const ref = doc(db, 'stat_widgets', id);
+    const existing = await getDoc(ref);
+    if (isNew || !existing.exists()) {
+      await setDoc(ref, {
+        id,
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      isNew ? OperationType.CREATE : OperationType.UPDATE,
+      path,
+    );
+  }
+}
+
+export async function deleteStatWidgetAdmin(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'stat_widgets', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `stat_widgets/${id}`);
   }
 }
 

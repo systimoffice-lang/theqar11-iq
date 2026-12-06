@@ -129,12 +129,48 @@ export interface PortalSection {
   updatedAt?: string;
 }
 
+export interface DashboardStatsConfig {
+  showTotalRequests: boolean;
+  showPendingRequests: boolean;
+  showApprovedRequests: boolean;
+  showRejectedRequests: boolean;
+  showActiveCitizens: boolean;
+  showSuspendedCitizens: boolean;
+  showSupportersForms: boolean;
+  showActiveServices: boolean;
+  showNewsAndSections: boolean;
+}
+
+export type StatWidgetSourceType = 'google_sheet_count' | 'pinned_sheet_count';
+export type StatWidgetCountMode = 'all_rows' | 'without_shortage' | 'with_shortage';
+export type StatWidgetAccent = 'emerald' | 'gold' | 'amber' | 'crimson';
+
+export interface StatWidget {
+  id: string;
+  title: string;
+  subtitle: string;
+  sourceType: StatWidgetSourceType;
+  spreadsheetId: string;
+  sheetName: string;
+  countMode: StatWidgetCountMode;
+  shortageColumn: string;
+  accent: StatWidgetAccent;
+  active: boolean;
+  order: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface PortalSettingsPublic {
   title: string;
   subtitle: string;
   regionLabel: string;
   heroEyebrow: string;
   heroDescription: string;
+  servicesKicker: string;
+  servicesHeading: string;
+  servicesDescription: string;
+  servicesHomeCount: number;
   requestPrefix: string;
   sheetsInquiryEnabled: boolean;
   updatedAt?: string;
@@ -142,6 +178,7 @@ export interface PortalSettingsPublic {
 
 export interface PortalSettingsIntegration extends PortalSettingsPublic {
   sheetsEndpointUrl: string;
+  statsConfig: DashboardStatsConfig;
 }
 
 export type InquiryType = 'sheets_phone' | 'firebase_phone' | 'request_code';
@@ -190,4 +227,3 @@ export interface CitizenSheetLookupResult {
   serialNumber?: string;
   source: 'sheets' | 'firebase';
 }
-

@@ -1,17 +1,37 @@
 import type {
+  DashboardStatsConfig,
   NewsItem,
   PortalInquiry,
   PortalSection,
   PortalService,
   PortalSettingsPublic,
+  StatWidget,
 } from '../types/portal';
 
+import {
+  newsCommunityAidImg,
+  newsInclusionRegistryImg,
+  newsOfficialGatheringImg,
+  newsPortalLaunchImg,
+} from './portalAssets';
 import { PINNED_NEW_INCLUSION_SHEET_KEY } from './pinnedNewInclusionSheet';
 
 export const LEGACY_TEST_SPREADSHEET_ID =
   '1HIxoBKiAd85XDhxe6wPF8BMVZuJXVwb8CWCNB_UrnoU';
 
 export const DEFAULT_SPREADSHEET_ID = PINNED_NEW_INCLUSION_SHEET_KEY;
+
+export const DEFAULT_STATS_CONFIG: DashboardStatsConfig = {
+  showTotalRequests: true,
+  showPendingRequests: true,
+  showApprovedRequests: true,
+  showRejectedRequests: true,
+  showActiveCitizens: true,
+  showSuspendedCitizens: true,
+  showSupportersForms: true,
+  showActiveServices: true,
+  showNewsAndSections: true,
+};
 
 export const DEFAULT_PUBLIC_SETTINGS: PortalSettingsPublic = {
   title: 'حركة الصادقون - مجموعة المركز',
@@ -20,9 +40,29 @@ export const DEFAULT_PUBLIC_SETTINGS: PortalSettingsPublic = {
   heroEyebrow: 'البوابة الإلكترونية الرسمية',
   heroDescription:
     'منصة موحدة للخدمات الإلكترونية، متابعة الطلبات، والأخبار والإعلانات الرسمية.',
+  servicesKicker: 'خدماتنا الإلكترونية',
+  servicesHeading: 'كيف يمكننا مساعدتك؟',
+  servicesDescription: 'اختر الخدمة المناسبة وابدأ بتقديم طلبك إلكترونياً.',
+  servicesHomeCount: 3,
   requestPrefix: 'SQ',
   sheetsInquiryEnabled: true,
 };
+
+export const DEFAULT_STAT_WIDGETS: StatWidget[] = [
+  {
+    id: 'stat-new-inclusion-all',
+    title: 'مسجلو شيت الشمول الجديد (المثبّت)',
+    subtitle: 'إجمالي الأسماء المدرجة في شيت العاطلين المثبّت',
+    sourceType: 'pinned_sheet_count',
+    spreadsheetId: PINNED_NEW_INCLUSION_SHEET_KEY,
+    sheetName: 'الورقة1',
+    countMode: 'all_rows',
+    shortageColumn: 'النقوصات',
+    accent: 'gold',
+    active: true,
+    order: 1,
+  },
+];
 
 export const DEFAULT_INQUIRIES: PortalInquiry[] = [
   {
@@ -147,17 +187,35 @@ export const DEFAULT_NEWS: NewsItem[] = [
     title: 'إطلاق البوابة الإلكترونية لمجموعة المركز',
     body: 'من خلال هذه البوابة يمكن متابعة الأخبار والخدمات وتقديم الطلبات والاستعلام عنها بسهولة وبموثوقية عالية عبر المنظومة المركزية.',
     date: '2026-12-05',
-    image: '',
+    image: newsPortalLaunchImg,
     ticker: true,
     published: true,
   },
   {
     id: 'n2',
-    title: 'بوابة التواصل والخدمات الإلكترونية',
-    body: 'نسعى إلى تنظيم استقبال الطلبات وتسهيل وصول المواطنين إلى الخدمات والمعلومات الرسمية بدقة وسرعة.',
+    title: 'بوابة التواصل والخدمات الإلكترونية واستقبال الطلبات',
+    body: 'نسعى إلى تنظيم استقبال الطلبات وتسهيل وصول المواطنين إلى الخدمات والمعلومات الرسمية بدقة وسرعة وموثوقية عالية.',
     date: '2026-12-05',
-    image: '',
+    image: newsCommunityAidImg,
     ticker: true,
+    published: true,
+  },
+  {
+    id: 'n3',
+    title: 'تحديث استعلام أسماء العاطلين - الشمول الجديد',
+    body: 'أُتيح الآن الاستعلام الفوري برقم الهاتف عن أسماء الشمول الجديد وحالة اكتمال المعاملات والنقوصات المسجلة إلكترونياً.',
+    date: '2026-12-06',
+    image: newsInclusionRegistryImg,
+    ticker: true,
+    published: true,
+  },
+  {
+    id: 'n4',
+    title: 'تفعيل استمارة المحبين الإلكترونية وربط ملفات المواطنين',
+    body: 'يمكن للمواطنين المسجلين تعبئة استمارة المحبين المعتمدة داخل ملفهم الشخصي لمتابعتها وحفظها ضمن السجل المركزي الموحّد.',
+    date: '2026-12-06',
+    image: newsOfficialGatheringImg,
+    ticker: false,
     published: true,
   },
 ];

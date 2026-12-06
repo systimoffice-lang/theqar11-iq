@@ -42,6 +42,7 @@ import {
   DEFAULT_SECTIONS,
   DEFAULT_SERVICES,
 } from './data/defaultPortalData';
+import { heroRoyalHallImg, resolveNewsImage } from './data/portalAssets';
 import type {
   AdminProfile,
   CitizenProfile,
@@ -413,6 +414,13 @@ export default function App() {
       {tab === 'home' && (
         <main>
           <section className="hero">
+            <img
+              src={heroRoyalHallImg}
+              alt=""
+              aria-hidden="true"
+              className="hero-backdrop-img"
+            />
+            <div className="hero-scrim" />
             <div className="hero-pattern" />
             <div className="container hero-content">
               <div className="hero-copy">
@@ -476,26 +484,36 @@ export default function App() {
           <section className="section container">
             <div className="section-heading">
               <div>
-                <span className="kicker">خدماتنا الإلكترونية</span>
-                <h2>كيف يمكننا مساعدتك؟</h2>
-                <p>اختر الخدمة المناسبة وابدأ بتقديم طلبك إلكترونياً.</p>
+                <span className="kicker">
+                  {settings.servicesKicker || DEFAULT_PUBLIC_SETTINGS.servicesKicker}
+                </span>
+                <h2>
+                  {settings.servicesHeading || DEFAULT_PUBLIC_SETTINGS.servicesHeading}
+                </h2>
+                <p>
+                  {settings.servicesDescription ||
+                    DEFAULT_PUBLIC_SETTINGS.servicesDescription}
+                </p>
               </div>
               <button
                 type="button"
                 className="text-link"
                 onClick={() => setPage('services')}
               >
-                جميع الخدمات <ArrowLeft size={16} />
+                جميع الخدمات ({services.length.toLocaleString('ar-IQ')}){' '}
+                <ArrowLeft size={16} />
               </button>
             </div>
             <div className="service-grid">
-              {services.slice(0, 3).map((s) => (
-                <ServiceCard
-                  key={s.id}
-                  item={s}
-                  onClick={() => setActiveService(s)}
-                />
-              ))}
+              {services
+                .slice(0, settings.servicesHomeCount || 3)
+                .map((s) => (
+                  <ServiceCard
+                    key={s.id}
+                    item={s}
+                    onClick={() => setActiveService(s)}
+                  />
+                ))}
             </div>
           </section>
 
@@ -516,10 +534,11 @@ export default function App() {
                 </button>
               </div>
               <div className="news-grid">
-                {news.slice(0, 3).map((n) => (
+                {news.slice(0, 3).map((n, index) => (
                   <NewsCard
                     key={n.id}
                     item={n}
+                    index={index}
                     onClick={() => setSelectedNews(n)}
                   />
                 ))}
@@ -618,10 +637,11 @@ export default function App() {
             <p>آخر الأخبار والتنويهات المنشورة عبر البوابة الرسمية.</p>
           </div>
           <div className="news-grid news-grid-page">
-            {news.map((n) => (
+            {news.map((n, index) => (
               <NewsCard
                 key={n.id}
                 item={n}
+                index={index}
                 onClick={() => setSelectedNews(n)}
               />
             ))}
@@ -989,14 +1009,12 @@ export default function App() {
             >
               <X size={18} />
             </button>
-            {selectedNews.image && (
-              <img
-                className="news-modal-img"
-                src={selectedNews.image}
-                alt={selectedNews.title}
-                referrerPolicy="no-referrer"
-              />
-            )}
+            <img
+              className="news-modal-img"
+              src={resolveNewsImage(selectedNews.image, 0)}
+              alt={selectedNews.title}
+              referrerPolicy="no-referrer"
+            />
             <span className="kicker">خبر وإعلان</span>
             <h2>{selectedNews.title}</h2>
             <small className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1033,25 +1051,23 @@ function ServiceCard({
 
 function NewsCard({
   item,
+  index,
   onClick,
 }: {
   item: NewsItem;
+  index: number;
   onClick: () => void;
 }) {
+  const imageSrc = resolveNewsImage(item.image, index);
   return (
     <button type="button" className="news-card" onClick={onClick}>
       <div className="news-thumb">
-        {item.image ? (
-          <img src={item.image} alt={item.title} referrerPolicy="no-referrer" />
-        ) : (
-          <div className="news-placeholder">
-            <Newspaper size={35} />
-          </div>
-        )}
-        <span>خبر</span>
+        <img src={imageSrc} alt={item.title} referrerPolicy="no-referrer" />
+        <div className="news-thumb-scrim" />
+        <span className="news-thumb-tag">{item.ticker ? 'عاجل · إعلان' : 'خبر رسمي'}</span>
       </div>
       <div className="news-card-body">
-        <small>
+        <small className="tabular-nums">
           <CalendarDays size={13} /> {item.date}
         </small>
         <h3>{item.title}</h3>

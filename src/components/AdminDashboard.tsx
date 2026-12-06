@@ -8,11 +8,13 @@ import {
   Copy,
   Crown,
   Database,
+  Download,
   Edit3,
   Eye,
   EyeOff,
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   Link2,
@@ -24,6 +26,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -40,6 +43,7 @@ import {
   deleteNewsAdmin,
   deleteSectionAdmin,
   deleteServiceAdmin,
+  deleteStatWidgetAdmin,
   linkAllUnlinkedRequestsAdmin,
   listAdminsAdmin,
   listAllInquiriesAdmin,
@@ -49,6 +53,7 @@ import {
   listCitizensAdmin,
   listInquiryRecordsAdmin,
   listRequestsAdmin,
+  listStatWidgetsAdmin,
   loadIntegrationSettingsAdmin,
   resetCitizenPasswordAdmin,
   sanitizeId,
@@ -58,6 +63,7 @@ import {
   savePortalSettingsAdmin,
   saveSectionAdmin,
   saveServiceAdmin,
+  saveStatWidgetAdmin,
   seedInitialPortalDataIfEmpty,
   sendAdminPasswordReset,
   signOutPortal,
@@ -65,12 +71,21 @@ import {
   updateCitizenAdmin,
   updateRequestStatusAdmin,
 } from '../lib/portal-firestore';
-import { firebaseConfig } from '../lib/firebase';
+import { canonicalPhone, firebaseConfig } from '../lib/firebase';
+import {
+  countStatWidgetRows,
+  extractSpreadsheetId,
+  type SheetWidgetCountResult,
+} from '../lib/sheets-inquiry';
 import {
   DEFAULT_INQUIRIES,
+  DEFAULT_PUBLIC_SETTINGS,
   DEFAULT_SPREADSHEET_ID,
+  DEFAULT_STAT_WIDGETS,
+  DEFAULT_STATS_CONFIG,
   LEGACY_TEST_SPREADSHEET_ID,
 } from '../data/defaultPortalData';
+import { NEWS_IMAGE_PRESETS, resolveNewsImage } from '../data/portalAssets';
 import {
   PINNED_NEW_INCLUSION_ROWS,
   PINNED_NEW_INCLUSION_SHEET_KEY,
@@ -79,6 +94,7 @@ import {
   REQUEST_STATUSES,
   type AdminProfile,
   type CitizenProfile,
+  type DashboardStatsConfig,
   type FieldType,
   type InquiryRecord,
   type InquiryType,
@@ -90,6 +106,10 @@ import {
   type PortalSettingsIntegration,
   type RequestStatus,
   type ServiceField,
+  type StatWidget,
+  type StatWidgetAccent,
+  type StatWidgetCountMode,
+  type StatWidgetSourceType,
 } from '../types/portal';
 import { AVAILABLE_ICON_NAMES, ServiceIcon } from './IconResolver';
 import { statusSlug } from './CitizenPortalView';
@@ -146,7 +166,31 @@ export function AdminDashboard({
   const [news, setNews] = useState<NewsItem[]>([]);
   const [sections, setSections] = useState<PortalSection[]>([]);
   const [adminsList, setAdminsList] = useState<AdminProfile[]>([]);
+  const [statWidgets, setStatWidgets] = useState<StatWidget[]>(DEFAULT_STAT_WIDGETS);
+  const [widgetCounts, setWidgetCounts] = useState<
+    Record<string, { loading: boolean; error?: string } & SheetWidgetCountResult>
+  >({});
   const [settings, setSettings] = useState<PortalSettingsIntegration | null>(
+    null,
+  );
+
+  // Configurable Statistics Panel state
+  const [showStatsSettings, setShowStatsSettings] = useState(false);
+  const [editingWidgetId, setEditingWidgetId] = useState<string | null>(null);
+  const [widgetTitle, setWidgetTitle] = useState('');
+  const [widgetSubtitle, setWidgetSubtitle] = useState('');
+  const [widgetSourceType, setWidgetSourceType] =
+    useState<StatWidgetSourceType>('google_sheet_count');
+  const [widgetSpreadsheetId, setWidgetSpreadsheetId] = useState('');
+  const [widgetSheetName, setWidgetSheetName] = useState('');
+  const [widgetCountMode, setWidgetCountMode] =
+    useState<StatWidgetCountMode>('all_rows');
+  const [widgetShortageColumn, setWidgetShortageColumn] = useState('النقوصات');
+  const [widgetAccent, setWidgetAccent] = useState<StatWidgetAccent>('gold');
+  const [widgetOrder, setWidgetOrder] = useState(1);
+  const [widgetActive, setWidgetActive] = useState(true);
+  const [savingWidget, setSavingWidget] = useState(false);
+  const [confirmDeleteWidgetId, setConfirmDeleteWidgetId] = useState<string | null>(
     null,
   );
 
@@ -267,20 +311,70 @@ export function AdminDashboard({
 
   const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
+  const refreshStatWidgetCounts = async (widgets: StatWidget[]) => {
+    const activeOnes = widgets.filter((w) => w.active);
+    if (activeOnes.length === 0) return;
+
+    setWidgetCounts((prev) => {
+      const next = { ...prev };
+      activeOnes.forEach((w) => {
+        next[w.id] = {
+          loading: true,
+          matchedCount: prev[w.id]?.matchedCount ?? 0,
+          total: prev[w.id]?.total ?? 0,
+          complete: prev[w.id]?.complete ?? 0,
+          shortage: prev[w.id]?.shortage ?? 0,
+        };
+      });
+      return next;
+    });
+
+    await Promise.all(
+      activeOnes.map(async (w) => {
+        try {
+          const res = await countStatWidgetRows(w);
+          setWidgetCounts((prev) => ({
+            ...prev,
+            [w.id]: { loading: false, ...res },
+          }));
+        } catch (err) {
+          const code = err instanceof Error ? err.message : '';
+          const errorMsg =
+            code === 'INVALID_SHEET_ID'
+              ? 'معرّف Google Sheet غير صالح'
+              : 'تعذر قراءة الشيت (تأكد من جعله متاحاً للقراءة)';
+          setWidgetCounts((prev) => ({
+            ...prev,
+            [w.id]: {
+              loading: false,
+              matchedCount: 0,
+              total: 0,
+              complete: 0,
+              shortage: 0,
+              error: errorMsg,
+            },
+          }));
+        }
+      }),
+    );
+  };
+
   const loadAllAdminData = async () => {
     if (!admin) return;
     setLoadingAll(true);
     try {
-      const [reqs, cits, svcs, inqs, nws, secs, admns, stgs] = await Promise.all([
-        listRequestsAdmin(),
-        listCitizensAdmin(),
-        listAllServicesAdmin(),
-        listAllInquiriesAdmin(),
-        listAllNewsAdmin(),
-        listAllSectionsAdmin(),
-        listAdminsAdmin(),
-        loadIntegrationSettingsAdmin(),
-      ]);
+      const [reqs, cits, svcs, inqs, nws, secs, admns, stgs, wdgs] =
+        await Promise.all([
+          listRequestsAdmin(),
+          listCitizensAdmin(),
+          listAllServicesAdmin(),
+          listAllInquiriesAdmin(),
+          listAllNewsAdmin(),
+          listAllSectionsAdmin(),
+          listAdminsAdmin(),
+          loadIntegrationSettingsAdmin(),
+          listStatWidgetsAdmin(),
+        ]);
       setRequests(reqs);
       setCitizens(cits);
       setServices(svcs);
@@ -289,6 +383,8 @@ export function AdminDashboard({
       setSections(secs);
       setAdminsList(admns);
       setSettings(stgs);
+      setStatWidgets(wdgs);
+      void refreshStatWidgetCounts(wdgs);
     } catch (error) {
       onNotice(
         'تعذر تحميل بعض بيانات الإدارة: ' +
@@ -419,6 +515,7 @@ export function AdminDashboard({
     const rejected = requests.filter((r) => r.status === 'مرفوض').length;
     const activeCitizens = citizens.filter((c) => c.status === 'فعال').length;
     const suspendedCitizens = citizens.filter((c) => c.status === 'موقوف').length;
+    const supportersForms = citizens.filter((c) => Boolean(c.supportersForm)).length;
     const activeServices = services.filter((s) => s.active).length;
 
     const byService = services.map((svc) => ({
@@ -434,6 +531,7 @@ export function AdminDashboard({
       rejected,
       activeCitizens,
       suspendedCitizens,
+      supportersForms,
       activeServices,
       totalNews: news.length,
       totalSections: sections.length,
@@ -675,17 +773,104 @@ export function AdminDashboard({
     }
   };
 
-  const handleExportCitizensExcel = () => {
-    if (citizens.length === 0) {
-      onNotice('لا توجد حسابات مواطنين لتصديرها إلى إكسل.');
+  const autoSizeSheet = (
+    rows: Array<Record<string, string | number>>,
+    fallbackCols: number[] = [30, 24],
+  ) => {
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!views'] = [{ rightToLeft: true }];
+    if (rows.length > 0) {
+      const headers = Object.keys(rows[0]);
+      ws['!cols'] = headers.map((header) => {
+        const maxLen = Math.max(
+          header.length,
+          ...rows.map((r) => String(r[header] ?? '').length),
+        );
+        return { wch: Math.min(Math.max(maxLen + 4, 14), 46) };
+      });
+    } else {
+      ws['!cols'] = fallbackCols.map((wch) => ({ wch }));
+    }
+    return ws;
+  };
+
+  const resolveCitizenIdentifierForRequest = (req: PortalRequest): string => {
+    if (req.citizenUid) {
+      const byUid = citizens.find((c) => c.uid === req.citizenUid);
+      if (byUid) return byUid.fullName;
+    }
+    const reqCanon = canonicalPhone(req.phone);
+    if (reqCanon) {
+      const byPhone = citizens.find(
+        (c) => canonicalPhone(c.phone) === reqCanon,
+      );
+      if (byPhone) return `${byPhone.fullName} (مواطن مسجل)`;
+    }
+    return req.applicantName || 'زائر البوابة';
+  };
+
+  const handleExportComprehensiveExcel = () => {
+    if (citizens.length === 0 && requests.length === 0) {
+      onNotice('لا توجد بيانات مسجلة أو طلبات لتصديرها حتى الآن.');
       return;
     }
 
-    const rows = citizens.map((c, index) => {
+    const unifiedRows: Array<Record<string, string | number>> = [];
+
+    citizens.forEach((c) => {
+      const sf = c.supportersForm;
+      unifiedRows.push({
+        ت: unifiedRows.length + 1,
+        'المُعرّف (اسم المواطن)': c.fullName || '',
+        'صفة السجل': sf ? 'حساب مواطن + استمارة المحبين' : 'حساب مواطن',
+        'رقم الهاتف': c.phone || '',
+        'اسم الأم': sf?.motherName || c.motherName || '',
+        'المحافظة / السكن': sf
+          ? [sf.governorate, sf.district, sf.address].filter(Boolean).join(' - ')
+          : c.address || '',
+        'الخدمة / الاستمارة': sf
+          ? 'استمارة المحبين الملكية'
+          : 'حساب مواطن إلكتروني',
+        'التفاصيل والحقول': sf
+          ? `المؤيدون: ${sf.familySupportersCount || '—'} · بطاقة الناخب: ${sf.voterCardStatus} · مركز الاقتراع: ${sf.voterCenterName || '—'} · أقرب نقطة: ${sf.nearestPoint || '—'}`
+          : `المهنة: ${c.occupation || '—'} · التحصيل: ${c.education || '—'}`,
+        الحالة: c.status || 'فعال',
+        'ملاحظات الإدارة / المواطن': sf?.notes || c.notes || '',
+        'تاريخ التسجيل': sf?.submittedAt
+          ? new Date(sf.submittedAt).toLocaleString('ar-IQ')
+          : c.createdAt
+            ? new Date(c.createdAt).toLocaleString('ar-IQ')
+            : '',
+      });
+    });
+
+    requests.forEach((r) => {
+      const fieldsSummary = Object.entries(r.fields || {})
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(' | ');
+      unifiedRows.push({
+        ت: unifiedRows.length + 1,
+        'المُعرّف (اسم المواطن)': resolveCitizenIdentifierForRequest(r),
+        'صفة السجل': 'طلب خدمة إلكترونية',
+        'رقم الهاتف': r.phone || '',
+        'اسم الأم': r.fields?.['اسم الأم'] || r.fields?.mother_name || '',
+        'المحافظة / السكن':
+          r.fields?.['عنوان السكن'] || r.fields?.address || '',
+        'الخدمة / الاستمارة': `${r.serviceTitle} (${r.requestCode})`,
+        'التفاصيل والحقول': fieldsSummary || '—',
+        الحالة: r.status || 'قيد المراجعة',
+        'ملاحظات الإدارة / المواطن': r.adminNotes || '',
+        'تاريخ التسجيل': r.createdAt
+          ? new Date(r.createdAt).toLocaleString('ar-IQ')
+          : '',
+      });
+    });
+
+    const citizensRows = citizens.map((c, index) => {
       const sf = c.supportersForm;
       return {
         ت: index + 1,
-        'الاسم الكامل (الحساب)': c.fullName || '',
+        'المُعرّف (اسم المواطن)': c.fullName || '',
         'اسم الأم (الحساب)': c.motherName || '',
         'رقم الهاتف': c.phone || '',
         'حالة الحساب': c.status || 'فعال',
@@ -717,45 +902,168 @@ export function AdminDashboard({
       };
     });
 
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    worksheet['!views'] = [{ rightToLeft: true }];
+    const requestRows = requests.map((r, index) => ({
+      ت: index + 1,
+      'المُعرّف (اسم المواطن)': resolveCitizenIdentifierForRequest(r),
+      'رقم الطلب': r.requestCode,
+      الخدمة: r.serviceTitle,
+      'اسم مقدم الطلب': r.applicantName,
+      'رقم الهاتف': r.phone,
+      الحالة: r.status,
+      'حقول الطلب': Object.entries(r.fields || {})
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(' | '),
+      'ملاحظات الإدارة': r.adminNotes || '',
+      'تاريخ التقديم': r.createdAt
+        ? new Date(r.createdAt).toLocaleString('ar-IQ')
+        : '',
+    }));
 
-    const headers = Object.keys(rows[0] || {});
-    worksheet['!cols'] = headers.map((header) => {
-      const maxLen = Math.max(
-        header.length,
-        ...rows.map((r) => String(r[header as keyof typeof r] ?? '').length),
-      );
-      return { wch: Math.min(Math.max(maxLen + 4, 12), 40) };
-    });
-
-    const completedFormsCount = citizens.filter((c) => Boolean(c.supportersForm)).length;
-    const activeCount = citizens.filter((c) => c.status !== 'موقوف').length;
-    const summaryRows = [
-      { البيان: 'إجمالي حسابات المواطنين', القيمة: citizens.length },
-      { البيان: 'الحسابات الفعالة', القيمة: activeCount },
-      { البيان: 'الحسابات الموقوفة', القيمة: citizens.length - activeCount },
-      { البيان: 'استمارات المحبين المكتملة', القيمة: completedFormsCount },
-      { البيان: 'استمارات المحبين غير المملوءة', القيمة: citizens.length - completedFormsCount },
-      { البيان: 'تاريخ التصدير', القيمة: new Date().toLocaleString('ar-IQ') },
+    const statsSummaryRows: Array<Record<string, string | number>> = [
+      { البيان: 'إجمالي حسابات المواطنين', القيمة: citizens.length, المصدر: 'Firebase Firestore' },
+      { البيان: 'الحسابات الفعالة', القيمة: stats.activeCitizens, المصدر: 'Firebase Firestore' },
+      { البيان: 'استمارات المحبين المكتملة', القيمة: stats.supportersForms, المصدر: 'Firebase Firestore' },
+      { البيان: 'إجمالي طلبات الخدمات', القيمة: stats.totalRequests, المصدر: 'Firebase Firestore' },
+      { البيان: 'طلبات قيد المراجعة والتدقيق', القيمة: stats.pending, المصدر: 'Firebase Firestore' },
+      { البيان: 'طلبات مقبولة ومكتملة', القيمة: stats.approved, المصدر: 'Firebase Firestore' },
+      ...statWidgets
+        .filter((w) => w.active)
+        .map((w) => ({
+          البيان: w.title,
+          القيمة: widgetCounts[w.id]?.matchedCount ?? 0,
+          المصدر:
+            w.sourceType === 'pinned_sheet_count'
+              ? 'الشيت المثبّت'
+              : `Google Sheet (${w.sheetName || 'الافتراضية'})`,
+        })),
+      { البيان: 'تاريخ التصدير', القيمة: new Date().toLocaleString('ar-IQ'), المصدر: 'النظام' },
     ];
-    const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
-    summarySheet['!views'] = [{ rightToLeft: true }];
-    summarySheet['!cols'] = [{ wch: 32 }, { wch: 24 }];
 
     const workbook = XLSX.utils.book_new();
     workbook.Workbook = { Views: [{ RTL: true }] };
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'حسابات المواطنين والمحبين');
-    XLSX.utils.book_append_sheet(workbook, summarySheet, 'ملخص إحصائي');
+    XLSX.utils.book_append_sheet(
+      workbook,
+      autoSizeSheet(unifiedRows),
+      'السجل الشامل للمسجلين',
+    );
+    if (citizensRows.length > 0) {
+      XLSX.utils.book_append_sheet(
+        workbook,
+        autoSizeSheet(citizensRows),
+        'المحبين والمواطنين',
+      );
+    }
+    if (requestRows.length > 0) {
+      XLSX.utils.book_append_sheet(
+        workbook,
+        autoSizeSheet(requestRows),
+        'طلبات الخدمات',
+      );
+    }
+    XLSX.utils.book_append_sheet(
+      workbook,
+      autoSizeSheet(statsSummaryRows),
+      'الإحصائيات وشيتات كوكل',
+    );
 
     const dateTag = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(
       workbook,
-      `بيانات-المواطنين-واستمارة-المحبين-${dateTag}.xlsx`,
+      `السجل-الشامل-للمسجلين-والمحبين-${dateTag}.xlsx`,
     );
     onNotice(
-      `تم تحميل ملف إكسل (${citizens.length.toLocaleString('ar-IQ')} مواطن) متضمناً بيانات استمارة المحبين.`,
+      `تم تحميل ملف الإكسل الشامل (${unifiedRows.length.toLocaleString('ar-IQ')} سجل) مع عمود المُعرّف لكل مواطن.`,
     );
+  };
+
+  const handleExportSingleCitizenExcel = (person: CitizenProfile) => {
+    const sf = person.supportersForm;
+    const personCanon = canonicalPhone(person.phone);
+    const matchingRequests = requests.filter(
+      (r) =>
+        r.citizenUid === person.uid ||
+        (personCanon.length >= 7 && canonicalPhone(r.phone) === personCanon),
+    );
+
+    const profileSheetRows: Array<Record<string, string | number>> = [
+      { البند: 'المُعرّف (اسم المواطن)', القيمة: person.fullName || '' },
+      { البند: 'رقم الهاتف', القيمة: person.phone || '' },
+      { البند: 'حالة الحساب', القيمة: person.status || 'فعال' },
+      { البند: 'اسم الأم', القيمة: person.motherName || sf?.motherName || '—' },
+      { البند: 'العنوان (الملف)', القيمة: person.address || '—' },
+      { البند: 'المهنة (الملف)', القيمة: person.occupation || '—' },
+      { البند: 'التحصيل الدراسي', القيمة: person.education || '—' },
+      { البند: 'ملاحظات الإدارة', القيمة: person.notes || '—' },
+      { البند: 'تاريخ إنشاء الحساب', القيمة: person.createdAt ? new Date(person.createdAt).toLocaleString('ar-IQ') : '—' },
+      { البند: 'حالة استمارة المحبين', القيمة: sf ? 'مكتملة ومعتمدة' : 'غير مملوءة بعد' },
+      ...(sf
+        ? [
+            { البند: 'الاسم الرباعي (الاستمارة)', القيمة: sf.fullName || '' },
+            { البند: 'اسم الأم (الاستمارة)', القيمة: sf.motherName || '—' },
+            { البند: 'سنة التولد', القيمة: sf.birthYear || '—' },
+            { البند: 'رقم الهاتف البديل', القيمة: sf.altPhone || '—' },
+            { البند: 'المحافظة', القيمة: sf.governorate || '—' },
+            { البند: 'القضاء والناحية', القيمة: sf.district || '—' },
+            { البند: 'عنوان السكن التفصيلي', القيمة: sf.address || '—' },
+            { البند: 'أقرب نقطة دالة', القيمة: sf.nearestPoint || '—' },
+            { البند: 'المهنة (الاستمارة)', القيمة: sf.occupation || '—' },
+            { البند: 'التحصيل الدراسي (الاستمارة)', القيمة: sf.education || '—' },
+            { البند: 'حالة بطاقة الناخب', القيمة: sf.voterCardStatus || '—' },
+            { البند: 'اسم مركز الاقتراع', القيمة: sf.voterCenterName || '—' },
+            { البند: 'عدد أفراد العائلة المؤيدين', القيمة: sf.familySupportersCount || '—' },
+            { البند: 'ملاحظات المواطن', القيمة: sf.notes || '—' },
+            {
+              البند: 'تاريخ اعتماد استمارة المحبين',
+              القيمة: sf.submittedAt
+                ? new Date(sf.submittedAt).toLocaleString('ar-IQ')
+                : '—',
+            },
+          ]
+        : []),
+    ];
+
+    const citizenReqRows = matchingRequests.map((r, idx) => ({
+      ت: idx + 1,
+      'المُعرّف (اسم المواطن)': person.fullName,
+      'رقم الطلب': r.requestCode,
+      الخدمة: r.serviceTitle,
+      الحالة: r.status,
+      'الحقول المعبأة': Object.entries(r.fields || {})
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(' | '),
+      'ملاحظات الإدارة': r.adminNotes || '',
+      'تاريخ التقديم': r.createdAt
+        ? new Date(r.createdAt).toLocaleString('ar-IQ')
+        : '',
+    }));
+
+    const workbook = XLSX.utils.book_new();
+    workbook.Workbook = { Views: [{ RTL: true }] };
+    XLSX.utils.book_append_sheet(
+      workbook,
+      autoSizeSheet(profileSheetRows),
+      'ملف المواطن والمحبين',
+    );
+    XLSX.utils.book_append_sheet(
+      workbook,
+      autoSizeSheet(
+        citizenReqRows.length > 0
+          ? citizenReqRows
+          : [{ ملاحظة: 'لا توجد طلبات خدمات مرتبطة بهذا المواطن حتى الآن' }],
+      ),
+      'طلبات المواطن',
+    );
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const safeName = (person.fullName || person.phone || 'مواطن')
+      .replace(/[\\/:*?"<>|]/g, '-')
+      .trim();
+    XLSX.writeFile(workbook, `ملف-المواطن-${safeName}-${dateTag}.xlsx`);
+    onNotice(`تم تحميل ملف الإكسل الخاص بالمواطن (${person.fullName}).`);
+  };
+
+  const handleExportCitizensExcel = () => {
+    handleExportComprehensiveExcel();
   };
 
   // Service Form Builder helpers
@@ -855,7 +1163,7 @@ export function AdminDashboard({
           title: newsTitle,
           body: newsBody,
           date: newsDate || new Date().toISOString().slice(0, 10),
-          image: newsImage,
+          image: resolveNewsImage(newsImage, news.length),
           ticker: newsTicker,
           published: newsPublished,
         },
@@ -1057,20 +1365,108 @@ export function AdminDashboard({
     }
   };
 
-  // Settings handlers
-  const handleSaveSettings = async (e: FormEvent) => {
-    e.preventDefault();
+  // Settings & Stat Widgets handlers
+  const handleSaveSettings = async (e?: FormEvent) => {
+    if (e) e.preventDefault();
     if (!settings || savingSettings) return;
     setSavingSettings(true);
     try {
       await savePortalSettingsAdmin(settings);
       await onPortalDataChanged();
-      onNotice('تم حفظ إعدادات البوابة بنجاح.');
+      onNotice('تم حفظ الإعدادات وتحديث الواجهة بنجاح.');
     } catch {
-      onNotice('تعذر حفظ إعدادات البوابة.');
+      onNotice('تعذر حفظ الإعدادات.');
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const resetStatWidgetForm = () => {
+    setEditingWidgetId(null);
+    setWidgetTitle('');
+    setWidgetSubtitle('');
+    setWidgetSourceType('google_sheet_count');
+    setWidgetSpreadsheetId('');
+    setWidgetSheetName('');
+    setWidgetCountMode('all_rows');
+    setWidgetShortageColumn('النقوصات');
+    setWidgetAccent('gold');
+    setWidgetOrder(statWidgets.length + 1);
+    setWidgetActive(true);
+  };
+
+  const handleSaveStatWidget = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!widgetTitle.trim() || savingWidget) return;
+    if (
+      widgetSourceType === 'google_sheet_count' &&
+      !extractSpreadsheetId(widgetSpreadsheetId)
+    ) {
+      onNotice('يرجى لصق رابط أو معرّف Google Sheet الصحيح.');
+      return;
+    }
+
+    setSavingWidget(true);
+    try {
+      const isNew = !editingWidgetId;
+      const id =
+        editingWidgetId ||
+        sanitizeId(`stat-${Date.now().toString(36)}`, 'stat');
+
+      await saveStatWidgetAdmin(
+        {
+          id,
+          title: widgetTitle,
+          subtitle: widgetSubtitle,
+          sourceType: widgetSourceType,
+          spreadsheetId:
+            widgetSourceType === 'pinned_sheet_count'
+              ? PINNED_NEW_INCLUSION_SHEET_KEY
+              : extractSpreadsheetId(widgetSpreadsheetId),
+          sheetName: widgetSheetName,
+          countMode: widgetCountMode,
+          shortageColumn: widgetShortageColumn || 'النقوصات',
+          accent: widgetAccent,
+          active: widgetActive,
+          order: widgetOrder,
+        },
+        isNew,
+      );
+      resetStatWidgetForm();
+      await loadAllAdminData();
+      onNotice(
+        isNew
+          ? 'تمت إضافة المربع الإحصائي المرتبط بالشيت بنجاح.'
+          : 'تم تحديث إعدادات المربع الإحصائي.',
+      );
+    } catch {
+      onNotice('تعذر حفظ المربع الإحصائي.');
+    } finally {
+      setSavingWidget(false);
+    }
+  };
+
+  const handleDeleteStatWidget = async (id: string) => {
+    try {
+      await deleteStatWidgetAdmin(id);
+      setConfirmDeleteWidgetId(null);
+      await loadAllAdminData();
+      onNotice('تم حذف المربع الإحصائي.');
+    } catch {
+      onNotice('تعذر حذف المربع الإحصائي.');
+    }
+  };
+
+  const toggleStatsFlag = (key: keyof DashboardStatsConfig) => {
+    if (!settings) return;
+    setSettings({
+      ...settings,
+      statsConfig: {
+        ...DEFAULT_STATS_CONFIG,
+        ...settings.statsConfig,
+        [key]: !(settings.statsConfig?.[key] ?? true),
+      },
+    });
   };
 
   const handleSeedDefaults = async () => {
@@ -1269,105 +1665,463 @@ export function AdminDashboard({
 
         <div className="admin-content">
           {/* -------------------- STATS TAB -------------------- */}
-          {tab === 'stats' && (
-            <>
-              <div className="admin-title">
-                <h2>الإحصائيات العامة</h2>
-                <button
-                  type="button"
-                  className="btn btn-light"
-                  onClick={() => void loadAllAdminData()}
-                  disabled={loadingAll}
-                >
-                  <RefreshCw size={15} />
-                  {loadingAll ? 'جارٍ التحديث…' : 'تحديث البيانات'}
-                </button>
-              </div>
+          {tab === 'stats' && (() => {
+            const cfg = settings?.statsConfig || DEFAULT_STATS_CONFIG;
+            const builtinStatCards: Array<{
+              key: keyof DashboardStatsConfig;
+              label: string;
+              value: number;
+              sub: string;
+              accent: StatWidgetAccent;
+            }> = [
+              {
+                key: 'showTotalRequests',
+                label: 'إجمالي الطلبات',
+                value: stats.totalRequests,
+                sub: 'جميع المعاملات المسجلة',
+                accent: 'emerald',
+              },
+              {
+                key: 'showPendingRequests',
+                label: 'قيد المراجعة والتدقيق',
+                value: stats.pending,
+                sub: 'بانتظار الإجراء الإداري',
+                accent: 'amber',
+              },
+              {
+                key: 'showApprovedRequests',
+                label: 'مقبول ومكتمل',
+                value: stats.approved,
+                sub: 'معاملات منجزة ومعتمدة',
+                accent: 'emerald',
+              },
+              {
+                key: 'showRejectedRequests',
+                label: 'طلبات مرفوضة',
+                value: stats.rejected,
+                sub: 'المعاملات المرفوضة',
+                accent: 'crimson',
+              },
+              {
+                key: 'showActiveCitizens',
+                label: 'المواطنون الفعالون',
+                value: stats.activeCitizens,
+                sub: 'الحسابات المفعّلة بالهاتف',
+                accent: 'gold',
+              },
+              {
+                key: 'showSuspendedCitizens',
+                label: 'الحسابات الموقوفة',
+                value: stats.suspendedCitizens,
+                sub: 'حسابات موقوفة مؤقتاً',
+                accent: 'crimson',
+              },
+              {
+                key: 'showSupportersForms',
+                label: 'استمارات المحبين المكتملة',
+                value: stats.supportersForms,
+                sub: 'استمارات محفوظة ومعتمدة',
+                accent: 'gold',
+              },
+              {
+                key: 'showActiveServices',
+                label: 'الخدمات النشطة',
+                value: stats.activeServices,
+                sub: 'الخدمات الظاهرة للمواطنين',
+                accent: 'emerald',
+              },
+              {
+                key: 'showNewsAndSections',
+                label: 'الأخبار والأقسام',
+                value: stats.totalNews + stats.totalSections,
+                sub: 'المنشورات والأقسام التعريفية',
+                accent: 'amber',
+              },
+            ];
 
-              <div className="stats-grid">
-                <div className="stat-box">
-                  <span>إجمالي الطلبات</span>
-                  <strong className="tabular-nums">
-                    {stats.totalRequests.toLocaleString('ar-IQ')}
-                  </strong>
+            return (
+              <>
+                <div className="admin-title">
+                  <div>
+                    <h2>مركز الإحصائيات والبيانات الملكي</h2>
+                    <p className="muted" style={{ margin: '4px 0 0' }}>
+                      تحكم كامل في مربعات الإحصائيات، ربط شيتات Google Sheets لعرض
+                      أعداد المسجلين مباشرة، وتصدير إكسل شامل بعمود المُعرّف.
+                    </p>
+                  </div>
+                  <div className="editor-actions">
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      onClick={handleExportComprehensiveExcel}
+                    >
+                      <FileSpreadsheet size={15} />
+                      تحميل إكسل شامل لكل المسجلين
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => setShowStatsSettings((v) => !v)}
+                    >
+                      <SlidersHorizontal size={15} />
+                      {showStatsSettings
+                        ? 'إخفاء إعدادات الإحصائيات'
+                        : 'إعدادات الإحصائيات وإضافة شيت كوكل'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-light"
+                      onClick={() => void loadAllAdminData()}
+                      disabled={loadingAll}
+                    >
+                      <RefreshCw size={15} />
+                      {loadingAll ? 'جارٍ التحديث…' : 'تحديث'}
+                    </button>
+                  </div>
                 </div>
-                <div className="stat-box">
-                  <span>قيد المراجعة والتدقيق</span>
-                  <strong className="tabular-nums">
-                    {stats.pending.toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>مقبول ومكتمل</span>
-                  <strong className="tabular-nums">
-                    {stats.approved.toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>مرفوض</span>
-                  <strong className="tabular-nums">
-                    {stats.rejected.toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>المواطنون الفعالون</span>
-                  <strong className="tabular-nums">
-                    {stats.activeCitizens.toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>الحسابات الموقوفة</span>
-                  <strong className="tabular-nums">
-                    {stats.suspendedCitizens.toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>الخدمات النشطة</span>
-                  <strong className="tabular-nums">
-                    {stats.activeServices.toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-                <div className="stat-box">
-                  <span>الأخبار والأقسام</span>
-                  <strong className="tabular-nums">
-                    {(stats.totalNews + stats.totalSections).toLocaleString('ar-IQ')}
-                  </strong>
-                </div>
-              </div>
 
-              <div className="editor-card" style={{ marginTop: 18 }}>
-                <h3>توزيع الطلبات حسب الخدمة</h3>
-                {stats.byService.length === 0 ? (
-                  <p className="muted">لا توجد خدمات مفعلة بعد.</p>
-                ) : (
-                  <div className="stats-bars">
-                    {stats.byService.map((row) => {
-                      const pct =
-                        stats.totalRequests > 0
-                          ? Math.round((row.count / stats.totalRequests) * 100)
-                          : 0;
-                      return (
-                        <div key={row.id} className="stat-bar-row">
-                          <div className="stat-bar-head">
-                            <span>{row.title}</span>
-                            <strong className="tabular-nums">
-                              {row.count.toLocaleString('ar-IQ')} ({pct}%)
-                            </strong>
-                          </div>
-                          <div className="stat-bar-track">
-                            <div
-                              className="stat-bar-fill"
-                              style={{ width: `${pct}%` }}
+                {showStatsSettings && (
+                  <div className="editor-card stats-settings-panel">
+                    <h3>
+                      <SlidersHorizontal size={16} /> التحكم في مربعات الإحصائيات المعروضة
+                    </h3>
+                    <div className="stats-toggles-grid">
+                      {builtinStatCards.map((item) => (
+                        <label key={item.key} className="checkline stat-toggle-pill">
+                          <input
+                            type="checkbox"
+                            checked={cfg[item.key]}
+                            onChange={() => toggleStatsFlag(item.key)}
+                          />
+                          <span>{item.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="editor-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => void handleSaveSettings()}
+                        disabled={savingSettings || !settings}
+                      >
+                        <CheckCircle2 size={15} />
+                        {savingSettings
+                          ? 'جارٍ الحفظ…'
+                          : 'حفظ إعدادات عرض الإحصائيات'}
+                      </button>
+                    </div>
+
+                    <div className="settings-divider" />
+
+                    <form onSubmit={handleSaveStatWidget} style={{ display: 'grid', gap: 12 }}>
+                      <h3>
+                        <FileSpreadsheet size={16} />{' '}
+                        {editingWidgetId
+                          ? 'تعديل مربع شيت Google Sheets'
+                          : 'إضافة مربع إحصائي جديد مرتبط بشيت Google Sheets'}
+                      </h3>
+                      <div className="form-grid-2">
+                        <label className="field-label">
+                          <span>عنوان المربع الإحصائي *</span>
+                          <input
+                            required
+                            value={widgetTitle}
+                            onChange={(e) => setWidgetTitle(e.target.value)}
+                            placeholder="مثال: مسجلو شيت المشمولين الجديد — الوجبة الثانية"
+                          />
+                        </label>
+                        <label className="field-label">
+                          <span>وصف مختصر يظهر تحت الرقم</span>
+                          <input
+                            value={widgetSubtitle}
+                            onChange={(e) => setWidgetSubtitle(e.target.value)}
+                            placeholder="مثال: إجمالي الأسماء المسجلة في الورقة"
+                          />
+                        </label>
+                        <label className="field-label">
+                          <span>مصدر البيانات</span>
+                          <select
+                            value={widgetSourceType}
+                            onChange={(e) =>
+                              setWidgetSourceType(
+                                e.target.value as StatWidgetSourceType,
+                              )
+                            }
+                          >
+                            <option value="google_sheet_count">
+                              شيت Google Sheets مخصص (رابط أو ID)
+                            </option>
+                            <option value="pinned_sheet_count">
+                              شيت الشمول الجديد المثبّت في النظام
+                            </option>
+                          </select>
+                        </label>
+                        <label className="field-label">
+                          <span>طريقة حساب العدد</span>
+                          <select
+                            value={widgetCountMode}
+                            onChange={(e) =>
+                              setWidgetCountMode(
+                                e.target.value as StatWidgetCountMode,
+                              )
+                            }
+                          >
+                            <option value="all_rows">كل الموجودين في الشيت</option>
+                            <option value="without_shortage">
+                              المكتملين بدون نقوصات فقط
+                            </option>
+                            <option value="with_shortage">
+                              الأسماء التي فيها نقوصات فقط
+                            </option>
+                          </select>
+                        </label>
+                      </div>
+
+                      {widgetSourceType === 'google_sheet_count' && (
+                        <div className="form-grid-2">
+                          <label className="field-label">
+                            <span>رابط Google Sheet أو معرّف الملف (Spreadsheet ID) *</span>
+                            <input
+                              dir="ltr"
+                              value={widgetSpreadsheetId}
+                              onChange={(e) =>
+                                setWidgetSpreadsheetId(e.target.value)
+                              }
+                              placeholder="https://docs.google.com/spreadsheets/d/..."
                             />
+                          </label>
+                          <label className="field-label">
+                            <span>اسم الورقة / التبويب (Sheet Name)</span>
+                            <input
+                              value={widgetSheetName}
+                              onChange={(e) =>
+                                setWidgetSheetName(e.target.value)
+                              }
+                              placeholder="الورقة1 أو Sheet1 (اختياري)"
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      <div className="form-grid-2">
+                        <label className="field-label">
+                          <span>عمود النقوصات (عند احتساب المكتملة/الناقصة)</span>
+                          <input
+                            value={widgetShortageColumn}
+                            onChange={(e) =>
+                              setWidgetShortageColumn(e.target.value)
+                            }
+                            placeholder="النقوصات"
+                          />
+                        </label>
+                        <label className="field-label">
+                          <span>اللون الملكي للمربع</span>
+                          <select
+                            value={widgetAccent}
+                            onChange={(e) =>
+                              setWidgetAccent(e.target.value as StatWidgetAccent)
+                            }
+                          >
+                            <option value="gold">ذهبي ملكي</option>
+                            <option value="emerald">زمردي</option>
+                            <option value="amber">كهرماني</option>
+                            <option value="crimson">ياقوتي</option>
+                          </select>
+                        </label>
+                        <label className="field-label">
+                          <span>ترتيب الظهور</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={widgetOrder}
+                            onChange={(e) =>
+                              setWidgetOrder(Number(e.target.value) || 1)
+                            }
+                          />
+                        </label>
+                        <label className="checkline" style={{ alignSelf: 'end', paddingBottom: 10 }}>
+                          <input
+                            type="checkbox"
+                            checked={widgetActive}
+                            onChange={(e) => setWidgetActive(e.target.checked)}
+                          />
+                          <span>مفعّل ويظهر في لوحة الإحصائيات</span>
+                        </label>
+                      </div>
+
+                      <div className="editor-actions">
+                        <button
+                          type="submit"
+                          className="btn btn-gold"
+                          disabled={savingWidget}
+                        >
+                          <Plus size={15} />
+                          {savingWidget
+                            ? 'جارٍ الحفظ…'
+                            : editingWidgetId
+                              ? 'حفظ تعديل المربع الإحصائي'
+                              : 'إضافة المربع الإحصائي لشيت كوكل'}
+                        </button>
+                        {editingWidgetId && (
+                          <button
+                            type="button"
+                            className="btn btn-light"
+                            onClick={resetStatWidgetForm}
+                          >
+                            إلغاء التعديل
+                          </button>
+                        )}
+                      </div>
+                    </form>
+
+                    {statWidgets.length > 0 && (
+                      <div className="admin-list" style={{ marginTop: 8 }}>
+                        {statWidgets.map((w) => (
+                          <div key={w.id} className="admin-list-item">
+                            <div>
+                              <b>
+                                {w.title} · {!w.active ? '(مخفي)' : '(ظاهر)'}
+                              </b>
+                              <small>
+                                {w.sourceType === 'pinned_sheet_count'
+                                  ? 'الشيت المثبّت للشمول الجديد'
+                                  : `Google Sheet: ${w.sheetName || 'الورقة الافتراضية'}`}{' '}
+                                ·{' '}
+                                {w.countMode === 'all_rows'
+                                  ? 'كل المسجلين'
+                                  : w.countMode === 'without_shortage'
+                                    ? 'المكتملين بدون نقوصات'
+                                    : 'الذين لديهم نقوصات'}
+                              </small>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingWidgetId(w.id);
+                                setWidgetTitle(w.title);
+                                setWidgetSubtitle(w.subtitle);
+                                setWidgetSourceType(w.sourceType);
+                                setWidgetSpreadsheetId(w.spreadsheetId);
+                                setWidgetSheetName(w.sheetName);
+                                setWidgetCountMode(w.countMode);
+                                setWidgetShortageColumn(
+                                  w.shortageColumn || 'النقوصات',
+                                );
+                                setWidgetAccent(w.accent);
+                                setWidgetOrder(w.order);
+                                setWidgetActive(w.active);
+                              }}
+                              aria-label="تعديل المربع"
+                            >
+                              <Edit3 size={15} />
+                            </button>
+                            {confirmDeleteWidgetId === w.id ? (
+                              <button
+                                type="button"
+                                className="btn-danger-mini"
+                                onClick={() => void handleDeleteStatWidget(w.id)}
+                              >
+                                تأكيد الحذف
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteWidgetId(w.id)}
+                                aria-label="حذف المربع"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            )}
                           </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="stats-grid">
+                  {builtinStatCards
+                    .filter((item) => cfg[item.key])
+                    .map((item) => (
+                      <div
+                        key={item.key}
+                        className={`stat-box stat-accent-${item.accent}`}
+                      >
+                        <span>{item.label}</span>
+                        <strong className="tabular-nums">
+                          {item.value.toLocaleString('ar-IQ')}
+                        </strong>
+                        <small>{item.sub}</small>
+                      </div>
+                    ))}
+
+                  {statWidgets
+                    .filter((w) => w.active)
+                    .map((w) => {
+                      const info = widgetCounts[w.id];
+                      return (
+                        <div
+                          key={w.id}
+                          className={`stat-box stat-box-sheet stat-accent-${w.accent}`}
+                        >
+                          <span>
+                            {w.title}
+                          </span>
+                          <strong className="tabular-nums">
+                            {info?.loading
+                              ? '…'
+                              : info?.error
+                                ? '—'
+                                : (info?.matchedCount ?? 0).toLocaleString('ar-IQ')}
+                          </strong>
+                          <small>
+                            {info?.error
+                              ? info.error
+                              : w.subtitle ||
+                                (info
+                                  ? `إجمالي صفوف الشيت: ${info.total.toLocaleString('ar-IQ')}`
+                                  : 'شيت Google Sheets مرتبط')}
+                          </small>
                         </div>
                       );
                     })}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
+                </div>
+
+                <div className="editor-card" style={{ marginTop: 18 }}>
+                  <h3>توزيع الطلبات حسب الخدمة</h3>
+                  {stats.byService.length === 0 ? (
+                    <p className="muted">لا توجد خدمات مفعلة بعد.</p>
+                  ) : (
+                    <div className="stats-bars">
+                      {stats.byService.map((row) => {
+                        const pct =
+                          stats.totalRequests > 0
+                            ? Math.round((row.count / stats.totalRequests) * 100)
+                            : 0;
+                        return (
+                          <div key={row.id} className="stat-bar-row">
+                            <div className="stat-bar-head">
+                              <span>{row.title}</span>
+                              <strong className="tabular-nums">
+                                {row.count.toLocaleString('ar-IQ')} ({pct}%)
+                              </strong>
+                            </div>
+                            <div className="stat-bar-track">
+                              <div
+                                className="stat-bar-fill"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            );
+          })()}
 
           {/* -------------------- REQUESTS TAB -------------------- */}
           {tab === 'requests' && (
@@ -1517,7 +2271,7 @@ export function AdminDashboard({
                     onClick={handleExportCitizensExcel}
                   >
                     <FileSpreadsheet size={15} />
-                    تصدير إكسل (Excel)
+                    تحميل إكسل شامل لكل المسجلين
                   </button>
                   <button
                     type="button"
@@ -1767,6 +2521,16 @@ export function AdminDashboard({
                             <div className="editor-actions">
                               <button
                                 type="button"
+                                className="btn btn-gold"
+                                style={{ padding: '6px 9px', fontSize: 11 }}
+                                onClick={() => handleExportSingleCitizenExcel(person)}
+                                title="تحميل ملف إكسل خاص بهذا المواطن فقط"
+                              >
+                                <Download size={13} />
+                                إكسل خاص
+                              </button>
+                              <button
+                                type="button"
                                 className="btn btn-light"
                                 style={{ padding: '6px 9px', fontSize: 11 }}
                                 onClick={() => setEditingCitizen({ ...person })}
@@ -1824,6 +2588,75 @@ export function AdminDashboard({
                   </button>
                 )}
               </div>
+
+              {settings && (
+                <div className="editor-card">
+                  <h3>تعديل تبويب الصفحة الرئيسية: «{settings.servicesHeading || DEFAULT_PUBLIC_SETTINGS.servicesHeading}»</h3>
+                  <div className="form-grid-2">
+                    <label className="field-label">
+                      <span>الشريط التعريفي الصغير أعلى العنوان</span>
+                      <input
+                        value={settings.servicesKicker}
+                        onChange={(e) =>
+                          setSettings({ ...settings, servicesKicker: e.target.value })
+                        }
+                        placeholder="خدماتنا الإلكترونية"
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>العنوان الرئيسي للقسم (كيف يمكننا مساعدتك؟)</span>
+                      <input
+                        value={settings.servicesHeading}
+                        onChange={(e) =>
+                          setSettings({ ...settings, servicesHeading: e.target.value })
+                        }
+                        placeholder="كيف يمكننا مساعدتك؟"
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>النص التوضيحي تحت العنوان</span>
+                      <input
+                        value={settings.servicesDescription}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            servicesDescription: e.target.value,
+                          })
+                        }
+                        placeholder="اختر الخدمة المناسبة وابدأ بتقديم طلبك إلكترونياً."
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>عدد الخدمات الظاهرة في الصفحة الرئيسية</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        value={settings.servicesHomeCount}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            servicesHomeCount: Number(e.target.value) || 3,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="editor-actions">
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      onClick={() => void handleSaveSettings()}
+                      disabled={savingSettings}
+                    >
+                      <CheckCircle2 size={15} />
+                      {savingSettings
+                        ? 'جارٍ الحفظ…'
+                        : 'حفظ تعديل قسم كيف يمكننا مساعدتك؟'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <form className="editor-card" onSubmit={handleSaveService}>
                 <h3>
@@ -2056,16 +2889,19 @@ export function AdminDashboard({
                           {s.title} {!s.active && '· (مخفية)'}
                         </b>
                         <small>
-                          {s.desc} · {s.fields.length} حقول
+                          {s.desc} · {s.fields.length} حقول · الترتيب {s.order}
                         </small>
                       </div>
                     </div>
                     <button
                       type="button"
+                      className="btn btn-light"
+                      style={{ padding: '7px 11px', fontSize: 11 }}
                       onClick={() => startEditService(s)}
                       aria-label="تعديل الخدمة"
                     >
-                      <Edit3 size={16} />
+                      <Edit3 size={14} />
+                      تعديل
                     </button>
                     {confirmDeleteSvcId === s.id ? (
                       <button
@@ -2120,8 +2956,29 @@ export function AdminDashboard({
                   <input
                     value={newsImage}
                     onChange={(e) => setNewsImage(e.target.value)}
-                    placeholder="رابط صورة الخبر (اختياري)"
+                    placeholder="رابط صورة الخبر (أو اختر من الصور الجاهزة أدناه)"
                   />
+                </div>
+                <div className="field-label">
+                  <span>
+                    <ImageIcon size={14} style={{ display: 'inline', verticalAlign: 'middle', marginLeft: 5 }} />
+                    اختيار سريع من الصور الرسمية المعتمدة:
+                  </span>
+                  <div className="news-presets-row">
+                    {NEWS_IMAGE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`news-preset-btn ${
+                          newsImage === preset.url ? 'news-preset-active' : ''
+                        }`}
+                        onClick={() => setNewsImage(preset.url)}
+                      >
+                        <img src={preset.url} alt={preset.label} />
+                        <span>{preset.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="editor-actions">
                   <label className="checkline">
@@ -2168,8 +3025,14 @@ export function AdminDashboard({
               </form>
 
               <div className="admin-list">
-                {news.map((n) => (
+                {news.map((n, idx) => (
                   <div key={n.id} className="admin-list-item">
+                    <img
+                      src={resolveNewsImage(n.image, idx)}
+                      alt={n.title}
+                      className="admin-news-thumb"
+                      referrerPolicy="no-referrer"
+                    />
                     <div>
                       <b>
                         {n.title} {!n.published && '· (مسودة)'}
@@ -2792,6 +3655,63 @@ export function AdminDashboard({
 
                   <div className="settings-divider" />
 
+                  <h3>إعدادات قسم «كيف يمكننا مساعدتك؟» في الصفحة الرئيسية</h3>
+                  <div className="form-grid-2">
+                    <label className="field-label">
+                      <span>العنوان الصغير أعلى القسم</span>
+                      <input
+                        value={settings.servicesKicker}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            servicesKicker: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>العنوان الرئيسي (كيف يمكننا مساعدتك؟)</span>
+                      <input
+                        value={settings.servicesHeading}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            servicesHeading: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>النص التوضيحي للقسم</span>
+                      <input
+                        value={settings.servicesDescription}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            servicesDescription: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>عدد الخدمات الظاهرة بالرئيسية</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        value={settings.servicesHomeCount}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            servicesHomeCount: Number(e.target.value) || 3,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="settings-divider" />
+
                   <h3>إعدادات استعلام Google Sheets (للقراءة فقط)</h3>
                   <p className="muted">
                     يعتمد النظام كلياً على Firebase Authentication وCloud Firestore.
@@ -3212,6 +4132,18 @@ export function AdminDashboard({
             >
               <X size={18} />
             </button>
+            <div className="editor-actions no-print" style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() =>
+                  handleExportSingleCitizenExcel(viewingSupportersCitizen)
+                }
+              >
+                <Download size={15} />
+                تحميل إكسل خاص بهذا المواطن
+              </button>
+            </div>
             <RoyalSupportersForm citizen={viewingSupportersCitizen} readOnly />
           </div>
         </div>
