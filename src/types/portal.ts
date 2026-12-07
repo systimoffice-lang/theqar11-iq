@@ -173,6 +173,7 @@ export interface PortalSettingsPublic {
   servicesHomeCount: number;
   requestPrefix: string;
   sheetsInquiryEnabled: boolean;
+  logoUrl: string;
   updatedAt?: string;
 }
 

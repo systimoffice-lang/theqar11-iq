@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  Building2,
   CheckCircle2,
   ClipboardList,
   Copy,
@@ -29,6 +30,8 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -44,6 +47,7 @@ import {
   deleteSectionAdmin,
   deleteServiceAdmin,
   deleteStatWidgetAdmin,
+  getCurrentAdminHasPasswordProvider,
   linkAllUnlinkedRequestsAdmin,
   listAdminsAdmin,
   listAllInquiriesAdmin,
@@ -69,6 +73,7 @@ import {
   signOutPortal,
   toggleAdminStatusOwner,
   updateCitizenAdmin,
+  updateOwnAdminCredentials,
   updateRequestStatusAdmin,
 } from '../lib/portal-firestore';
 import { canonicalPhone, firebaseConfig } from '../lib/firebase';
@@ -85,7 +90,12 @@ import {
   DEFAULT_STATS_CONFIG,
   LEGACY_TEST_SPREADSHEET_ID,
 } from '../data/defaultPortalData';
-import { NEWS_IMAGE_PRESETS, resolveNewsImage } from '../data/portalAssets';
+import {
+  NEWS_IMAGE_PRESETS,
+  optimizeLogoImageFile,
+  resolveNewsImage,
+  sanitizeLogoUrl,
+} from '../data/portalAssets';
 import {
   PINNED_NEW_INCLUSION_ROWS,
   PINNED_NEW_INCLUSION_SHEET_KEY,
@@ -125,10 +135,13 @@ type AdminTab =
   | 'sections'
   | 'settings';
 
+type SettingsSubTab = 'general' | 'logo' | 'admin-account';
+
 interface Props {
   admin: AdminProfile | null;
   onAdminSignedIn: (admin: AdminProfile) => void;
   onAdminSignedOut: () => void;
+  onAdminProfileUpdated?: (admin: AdminProfile) => void;
   onPortalDataChanged: () => Promise<void>;
   onNotice: (msg: string) => void;
 }
@@ -146,6 +159,7 @@ export function AdminDashboard({
   admin,
   onAdminSignedIn,
   onAdminSignedOut,
+  onAdminProfileUpdated,
   onPortalDataChanged,
   onNotice,
 }: Props) {
@@ -296,7 +310,20 @@ export function AdminDashboard({
   const [savingSection, setSavingSection] = useState(false);
   const [confirmDeleteSecId, setConfirmDeleteSecId] = useState<string | null>(null);
 
-  // Settings saving & Admin management
+  // Settings saving, Logo customization & Admin credentials management
+  const [settingsSubTab, setSettingsSubTab] =
+    useState<SettingsSubTab>('general');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [savingLogo, setSavingLogo] = useState(false);
+
+  const [ownAdminName, setOwnAdminName] = useState(admin?.fullName || '');
+  const [ownCurrentPass, setOwnCurrentPass] = useState('');
+  const [ownNewPass, setOwnNewPass] = useState('');
+  const [ownConfirmPass, setOwnConfirmPass] = useState('');
+  const [showOwnPass, setShowOwnPass] = useState(false);
+  const [savingOwnAdmin, setSavingOwnAdmin] = useState(false);
+  const [ownAdminError, setOwnAdminError] = useState('');
+
   const [savingSettings, setSavingSettings] = useState(false);
   const [seedingDefaults, setSeedingDefaults] = useState(false);
   const [newAdmin, setNewAdmin] = useState({
@@ -397,6 +424,7 @@ export function AdminDashboard({
 
   useEffect(() => {
     if (admin) {
+      setOwnAdminName(admin.fullName);
       void loadAllAdminData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1539,6 +1567,130 @@ export function AdminDashboard({
       );
     } catch {
       onNotice('تعذر تحديث حالة المدير (يتطلب صلاحيات المشرف العام).');
+    }
+  };
+
+  const handleUploadLogoFile = async (file: File | null | undefined) => {
+    if (!file || !settings) return;
+    setUploadingLogo(true);
+    try {
+      const optimized = await optimizeLogoImageFile(file);
+      setSettings({ ...settings, logoUrl: optimized });
+      onNotice('تم تحميل ومعالجة صورة الشعار. اضغط «حفظ صورة الموقع» لتطبيقها.');
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'INVALID_IMAGE_FILE') {
+        onNotice('يرجى اختيار ملف صورة صالح (PNG, JPG, WEBP).');
+      } else if (code === 'IMAGE_TOO_LARGE') {
+        onNotice('حجم الصورة كبير جداً. يرجى اختيار صورة أصغر أو استخدام رابط مباشر.');
+      } else {
+        onNotice('تعذر قراءة ملف الصورة. جرّب صورة أخرى.');
+      }
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleSaveLogoSettings = async (logoOverride?: string) => {
+    if (!settings || savingLogo) return;
+    setSavingLogo(true);
+    try {
+      const nextLogo =
+        typeof logoOverride === 'string'
+          ? sanitizeLogoUrl(logoOverride)
+          : sanitizeLogoUrl(settings.logoUrl);
+      const nextSettings: PortalSettingsIntegration = {
+        ...settings,
+        logoUrl: nextLogo,
+      };
+      await savePortalSettingsAdmin(nextSettings);
+      setSettings(nextSettings);
+      await onPortalDataChanged();
+      onNotice(
+        nextLogo
+          ? 'تم حفظ وتفعيل صورة الموقع (اللوغو) في البوابة بنجاح.'
+          : 'تمت استعادة الشعار الافتراضي للبوابة بنجاح.',
+      );
+    } catch {
+      onNotice('تعذر حفظ صورة الموقع. تأكد من صحة رابط أو حجم الصورة.');
+    } finally {
+      setSavingLogo(false);
+    }
+  };
+
+  const handleUpdateOwnAdminCredentials = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!admin || savingOwnAdmin) return;
+    setOwnAdminError('');
+
+    const cleanName = ownAdminName.trim();
+    if (cleanName.length < 2) {
+      setOwnAdminError('يرجى إدخال اسم المدير الكامل (حرفان على الأقل).');
+      return;
+    }
+    if (ownNewPass && ownNewPass.length < 6) {
+      setOwnAdminError('رمز الدخول الجديد يجب أن يتكون من 6 أحرف أو أرقام على الأقل.');
+      return;
+    }
+    if (ownNewPass && ownNewPass !== ownConfirmPass) {
+      setOwnAdminError('رمز الدخول الجديد وتأكيده غير متطابقين.');
+      return;
+    }
+
+    setSavingOwnAdmin(true);
+    try {
+      const result = await updateOwnAdminCredentials({
+        fullName: cleanName,
+        currentPassword: ownCurrentPass,
+        newPassword: ownNewPass,
+      });
+      const updatedAdmin: AdminProfile = {
+        ...admin,
+        fullName: result.fullName,
+      };
+      onAdminProfileUpdated?.(updatedAdmin);
+      setAdminsList((prev) =>
+        prev.map((a) =>
+          a.uid === admin.uid ? { ...a, fullName: result.fullName } : a,
+        ),
+      );
+      setOwnCurrentPass('');
+      setOwnNewPass('');
+      setOwnConfirmPass('');
+
+      if (result.passwordLinked) {
+        onNotice(
+          'تم تحديث اسم المدير وتعيين رمز الدخول الجديد بنجاح! يمكنك الآن الدخول بالبريد والرمز أو بحساب Google.',
+        );
+      } else if (result.passwordUpdated) {
+        onNotice('تم تعديل اسم المدير ورمز الدخول بنجاح.');
+      } else {
+        onNotice('تم تحديث اسم المدير بنجاح.');
+      }
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      let friendly = 'تعذر تحديث بيانات المدير. يرجى المحاولة مرة أخرى.';
+      if (code === 'INVALID_ADMIN_NAME') {
+        friendly = 'يرجى إدخال اسم المدير الكامل (حرفان على الأقل).';
+      } else if (code === 'PASSWORD_TOO_SHORT') {
+        friendly = 'رمز الدخول الجديد يجب أن يكون بين 6 و64 حرفاً أو رقماً.';
+      } else if (code === 'WRONG_CURRENT_PASSWORD') {
+        friendly = 'الرمز / كلمة المرور الحالية غير صحيحة.';
+      } else if (code === 'RECENT_LOGIN_REQUIRED') {
+        friendly =
+          'لحماية الحساب، يرجى إدخال الرمز / كلمة المرور الحالية في الحقل المخصص أعلاه ثم إعادة الحفظ.';
+      } else if (code === 'EMAIL_PASSWORD_DISABLED') {
+        friendly =
+          'يجب تفعيل خيار Email/Password في Firebase Console لربط رمز دخول بالبريد الإلكتروني.';
+      } else if (code === 'NETWORK_ERROR') {
+        friendly = 'تعذر الاتصال بخدمة Firebase Authentication. تحقق من الإنترنت.';
+      } else if (code.includes('Missing or insufficient permissions')) {
+        friendly = 'لا تملك صلاحية تعديل هذا السجل في Cloud Firestore.';
+      }
+      setOwnAdminError(friendly);
+      onNotice(friendly);
+    } finally {
+      setSavingOwnAdmin(false);
     }
   };
 
@@ -3574,7 +3726,13 @@ export function AdminDashboard({
           {tab === 'settings' && (
             <>
               <div className="admin-title">
-                <h2>إعدادات البوابة والمنظومة</h2>
+                <div>
+                  <h2>إعدادات البوابة والمنظومة</h2>
+                  <p className="muted" style={{ margin: '4px 0 0' }}>
+                    تعديل هوية البوابة، تغيير صورة الموقع (اللوغو)، وتعديل اسم ورمز
+                    المدير.
+                  </p>
+                </div>
                 <button
                   type="button"
                   className="btn btn-light"
@@ -3588,7 +3746,50 @@ export function AdminDashboard({
                 </button>
               </div>
 
-              {settings && (
+              <div
+                className="settings-subtabs"
+                role="tablist"
+                aria-label="تبويبات إعدادات البوابة والمدير"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsSubTab === 'general'}
+                  className={`settings-subtab-btn ${
+                    settingsSubTab === 'general' ? 'active' : ''
+                  }`}
+                  onClick={() => setSettingsSubTab('general')}
+                >
+                  <Settings size={16} />
+                  <span>الهوية وإعدادات البوابة</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsSubTab === 'logo'}
+                  className={`settings-subtab-btn ${
+                    settingsSubTab === 'logo' ? 'active' : ''
+                  }`}
+                  onClick={() => setSettingsSubTab('logo')}
+                >
+                  <ImageIcon size={16} />
+                  <span>صورة الموقع (اللوغو)</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsSubTab === 'admin-account'}
+                  className={`settings-subtab-btn ${
+                    settingsSubTab === 'admin-account' ? 'active' : ''
+                  }`}
+                  onClick={() => setSettingsSubTab('admin-account')}
+                >
+                  <UserCog size={16} />
+                  <span>تعديل اسم ورمز المدير</span>
+                </button>
+              </div>
+
+              {settingsSubTab === 'general' && settings && (
                 <form className="editor-card" onSubmit={handleSaveSettings}>
                   <h3>إعدادات الهوية والربط</h3>
                   <div className="form-grid-2">
@@ -3756,125 +3957,365 @@ export function AdminDashboard({
                 </form>
               )}
 
-              {admin.role === 'super_admin' && (
-                <form className="editor-card" onSubmit={handleCreateAdmin}>
-                  <h3>إضافة مدير جديد (بريد إلكتروني وكلمة مرور)</h3>
-                  <div className="form-grid-2">
-                    <input
-                      required
-                      value={newAdmin.fullName}
-                      onChange={(e) =>
-                        setNewAdmin((p) => ({ ...p, fullName: e.target.value }))
-                      }
-                      placeholder="اسم المدير الكامل *"
-                    />
-                    <input
-                      required
-                      type="email"
-                      value={newAdmin.email}
-                      onChange={(e) =>
-                        setNewAdmin((p) => ({ ...p, email: e.target.value }))
-                      }
-                      placeholder="البريد الإلكتروني الإداري *"
-                    />
-                    <input
-                      required
-                      type="password"
-                      minLength={6}
-                      value={newAdmin.password}
-                      onChange={(e) =>
-                        setNewAdmin((p) => ({ ...p, password: e.target.value }))
-                      }
-                      placeholder="كلمة المرور (6 أحرف على الأقل) *"
-                    />
-                    <select
-                      value={newAdmin.role}
-                      onChange={(e) =>
-                        setNewAdmin((p) => ({
-                          ...p,
-                          role: e.target.value as 'admin' | 'super_admin',
-                        }))
-                      }
-                    >
-                      <option value="admin">مدير</option>
-                      <option value="super_admin">مشرف عام</option>
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={creatingAdmin}
-                  >
-                    <Plus size={16} />
-                    {creatingAdmin ? 'جارٍ الإنشاء…' : 'إضافة المدير واعتماد صلاحيته'}
-                  </button>
-                  {adminFormError && (
-                    <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
-                      <div>{adminFormError}</div>
-                      {adminNeedsEmailProvider && (
-                        <a
-                          href={firebaseProvidersUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-gold"
-                          style={{ marginTop: 10, textDecoration: 'none' }}
+              {settingsSubTab === 'logo' && settings && (
+                <div className="editor-card">
+                  <h3>
+                    <ImageIcon size={17} /> تغيير صورة الموقع (اللوغو الرسمي)
+                  </h3>
+                  <p className="muted" style={{ margin: 0 }}>
+                    يظهر اللوغو المعتمد في أعلى الموقع، والختم الملكي في الواجهة
+                    الرئيسية، وتذييل البوابة، وأيقونة المتصفح تلقائياً بعد الحفظ.
+                  </p>
+
+                  <div className="logo-preview-stage">
+                    <div className="logo-preview-card">
+                      <span className="logo-preview-label">معاينة في الشريط العلوي</span>
+                      <div className="brand" style={{ pointerEvents: 'none' }}>
+                        <div
+                          className={`brand-mark ${
+                            sanitizeLogoUrl(settings.logoUrl)
+                              ? 'brand-mark-has-logo'
+                              : ''
+                          }`}
                         >
-                          فتح صفحة تفعيل Email/Password في Firebase Console
-                        </a>
-                      )}
+                          {sanitizeLogoUrl(settings.logoUrl) ? (
+                            <img
+                              src={sanitizeLogoUrl(settings.logoUrl)}
+                              alt={settings.title}
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <Building2 size={24} />
+                          )}
+                        </div>
+                        <div>
+                          <strong>{settings.title}</strong>
+                          <small>{settings.subtitle}</small>
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </form>
+
+                    <div className="logo-preview-card logo-preview-dark">
+                      <span className="logo-preview-label">معاينة الختم الملكي</span>
+                      <div
+                        className={`seal-ring ${
+                          sanitizeLogoUrl(settings.logoUrl)
+                            ? 'seal-ring-has-logo'
+                            : ''
+                        }`}
+                        style={{ width: 132, height: 132, margin: '0 auto' }}
+                      >
+                        {sanitizeLogoUrl(settings.logoUrl) ? (
+                          <img
+                            src={sanitizeLogoUrl(settings.logoUrl)}
+                            alt={settings.title}
+                            className="seal-logo-img"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <>
+                            <Building2 size={40} />
+                            <span style={{ fontSize: 10 }}>خدمة · تواصل</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="form-grid-2">
+                    <label className="field-label">
+                      <span>رفع صورة اللوغو من الجهاز أو الهاتف</span>
+                      <label className="logo-upload-dropzone">
+                        <Upload size={18} />
+                        <span>
+                          {uploadingLogo
+                            ? 'جارٍ معالجة الصورة وتحسينها…'
+                            : 'اضغط لاختيار صورة (PNG / JPG / WEBP)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingLogo}
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            void handleUploadLogoFile(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </label>
+
+                    <label className="field-label">
+                      <span>أو أدخل رابط صورة اللوغو المباشر (اختياري)</span>
+                      <input
+                        dir="ltr"
+                        value={
+                          settings.logoUrl?.startsWith('data:')
+                            ? ''
+                            : settings.logoUrl || ''
+                        }
+                        onChange={(e) =>
+                          setSettings({ ...settings, logoUrl: e.target.value })
+                        }
+                        placeholder="https://example.com/logo.png"
+                      />
+                      {settings.logoUrl?.startsWith('data:') && (
+                        <small className="muted">
+                          تم تحميل صورة مرفوعة من جهازك وجاهزة للحفظ.
+                        </small>
+                      )}
+                    </label>
+                  </div>
+
+                  <div className="editor-actions">
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      disabled={savingLogo || uploadingLogo}
+                      onClick={() => void handleSaveLogoSettings()}
+                    >
+                      <CheckCircle2 size={16} />
+                      {savingLogo ? 'جارٍ الحفظ…' : 'حفظ وتطبيق صورة الموقع (اللوغو)'}
+                    </button>
+                    {settings.logoUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-light"
+                        disabled={savingLogo}
+                        onClick={() => void handleSaveLogoSettings('')}
+                      >
+                        <Trash2 size={15} />
+                        استعادة الشعار الافتراضي
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
 
-              <div className="settings-card">
-                <h3>المدراء المعتمدون ({adminsList.length.toLocaleString('ar-IQ')})</h3>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>الاسم</th>
-                        <th>البريد الإلكتروني</th>
-                        <th>الدور</th>
-                        <th>الحالة</th>
-                        {admin.role === 'super_admin' && <th>إجراء</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {adminsList.map((a) => (
-                        <tr key={a.uid}>
-                          <td>{a.fullName}</td>
-                          <td>{a.email}</td>
-                          <td>{a.role === 'super_admin' ? 'مشرف عام' : 'مدير'}</td>
-                          <td>
-                            <span
-                              className={`status ${a.active ? 'status-ok' : 'status-bad'}`}
+              {settingsSubTab === 'admin-account' && (
+                <>
+                  <form
+                    className="editor-card"
+                    onSubmit={handleUpdateOwnAdminCredentials}
+                  >
+                    <h3>
+                      <KeyRound size={17} /> تعديل اسم ورمز المدير الحالي
+                    </h3>
+                    <p className="muted" style={{ margin: 0 }}>
+                      البريد الإلكتروني المرتبط بالحساب:{' '}
+                      <b dir="ltr">{admin.email}</b> · الصلاحية:{' '}
+                      <b>{admin.role === 'super_admin' ? 'مشرف عام' : 'مدير'}</b>
+                    </p>
+
+                    <div className="form-grid-2">
+                      <label className="field-label">
+                        <span>اسم المدير الظاهر في اللوحة *</span>
+                        <input
+                          required
+                          minLength={2}
+                          maxLength={120}
+                          value={ownAdminName}
+                          onChange={(e) => setOwnAdminName(e.target.value)}
+                          placeholder="أدخل اسم المدير"
+                        />
+                      </label>
+
+                      {getCurrentAdminHasPasswordProvider() && (
+                        <label className="field-label">
+                          <span>الرمز / كلمة المرور الحالية (عند تغيير الرمز)</span>
+                          <input
+                            type={showOwnPass ? 'text' : 'password'}
+                            autoComplete="current-password"
+                            value={ownCurrentPass}
+                            onChange={(e) => setOwnCurrentPass(e.target.value)}
+                            placeholder="أدخل الرمز الحالي لتأكيد التغيير"
+                          />
+                        </label>
+                      )}
+
+                      <label className="field-label">
+                        <span>
+                          {getCurrentAdminHasPasswordProvider()
+                            ? 'رمز المدير الجديد (اختياري — اتركه فارغاً لتعديل الاسم فقط)'
+                            : 'تعيين رمز دخول جديد للحساب (اختياري للدخول بالبريد والرمز)'}
+                        </span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input
+                            type={showOwnPass ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            minLength={6}
+                            maxLength={64}
+                            value={ownNewPass}
+                            onChange={(e) => setOwnNewPass(e.target.value)}
+                            placeholder="6 أحرف أو أرقام على الأقل"
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-light"
+                            onClick={() => setShowOwnPass((v) => !v)}
+                            aria-label="إظهار أو إخفاء الرمز"
+                          >
+                            {showOwnPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                      </label>
+
+                      <label className="field-label">
+                        <span>تأكيد رمز المدير الجديد</span>
+                        <input
+                          type={showOwnPass ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          minLength={6}
+                          maxLength={64}
+                          value={ownConfirmPass}
+                          onChange={(e) => setOwnConfirmPass(e.target.value)}
+                          placeholder="أعد كتابة الرمز الجديد"
+                        />
+                      </label>
+                    </div>
+
+                    {ownAdminError && (
+                      <div className="login-error-box" role="alert">
+                        {ownAdminError}
+                      </div>
+                    )}
+
+                    <div className="editor-actions">
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={savingOwnAdmin}
+                      >
+                        <CheckCircle2 size={16} />
+                        {savingOwnAdmin
+                          ? 'جارٍ الحفظ…'
+                          : 'حفظ تعديلات اسم ورمز المدير'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {admin.role === 'super_admin' && (
+                    <form className="editor-card" onSubmit={handleCreateAdmin}>
+                      <h3>إضافة مدير جديد (بريد إلكتروني وكلمة مرور)</h3>
+                      <div className="form-grid-2">
+                        <input
+                          required
+                          value={newAdmin.fullName}
+                          onChange={(e) =>
+                            setNewAdmin((p) => ({ ...p, fullName: e.target.value }))
+                          }
+                          placeholder="اسم المدير الكامل *"
+                        />
+                        <input
+                          required
+                          type="email"
+                          value={newAdmin.email}
+                          onChange={(e) =>
+                            setNewAdmin((p) => ({ ...p, email: e.target.value }))
+                          }
+                          placeholder="البريد الإلكتروني الإداري *"
+                        />
+                        <input
+                          required
+                          type="password"
+                          minLength={6}
+                          value={newAdmin.password}
+                          onChange={(e) =>
+                            setNewAdmin((p) => ({ ...p, password: e.target.value }))
+                          }
+                          placeholder="كلمة المرور (6 أحرف على الأقل) *"
+                        />
+                        <select
+                          value={newAdmin.role}
+                          onChange={(e) =>
+                            setNewAdmin((p) => ({
+                              ...p,
+                              role: e.target.value as 'admin' | 'super_admin',
+                            }))
+                          }
+                        >
+                          <option value="admin">مدير</option>
+                          <option value="super_admin">مشرف عام</option>
+                        </select>
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={creatingAdmin}
+                      >
+                        <Plus size={16} />
+                        {creatingAdmin ? 'جارٍ الإنشاء…' : 'إضافة المدير واعتماد صلاحيته'}
+                      </button>
+                      {adminFormError && (
+                        <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
+                          <div>{adminFormError}</div>
+                          {adminNeedsEmailProvider && (
+                            <a
+                              href={firebaseProvidersUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-gold"
+                              style={{ marginTop: 10, textDecoration: 'none' }}
                             >
-                              {a.active ? 'فعال' : 'موقوف'}
-                            </span>
-                          </td>
-                          {admin.role === 'super_admin' && (
-                            <td>
-                              {a.uid !== admin.uid ? (
-                                <button
-                                  type="button"
-                                  className="btn btn-light"
-                                  style={{ padding: '6px 10px', fontSize: 11 }}
-                                  onClick={() => void handleToggleAdminActive(a)}
-                                >
-                                  {a.active ? 'إيقاف' : 'تفعيل'}
-                                </button>
-                              ) : (
-                                <span className="muted">الحساب الحالي</span>
-                              )}
-                            </td>
+                              فتح صفحة تفعيل Email/Password في Firebase Console
+                            </a>
                           )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  <div className="settings-card">
+                    <h3>المدراء المعتمدون ({adminsList.length.toLocaleString('ar-IQ')})</h3>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>الاسم</th>
+                            <th>البريد الإلكتروني</th>
+                            <th>الدور</th>
+                            <th>الحالة</th>
+                            {admin.role === 'super_admin' && <th>إجراء</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {adminsList.map((a) => (
+                            <tr key={a.uid}>
+                              <td>{a.fullName}</td>
+                              <td>{a.email}</td>
+                              <td>{a.role === 'super_admin' ? 'مشرف عام' : 'مدير'}</td>
+                              <td>
+                                <span
+                                  className={`status ${a.active ? 'status-ok' : 'status-bad'}`}
+                                >
+                                  {a.active ? 'فعال' : 'موقوف'}
+                                </span>
+                              </td>
+                              {admin.role === 'super_admin' && (
+                                <td>
+                                  {a.uid !== admin.uid ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 10px', fontSize: 11 }}
+                                      onClick={() => void handleToggleAdminActive(a)}
+                                    >
+                                      {a.active ? 'إيقاف' : 'تفعيل'}
+                                    </button>
+                                  ) : (
+                                    <span className="muted">الحساب الحالي</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>

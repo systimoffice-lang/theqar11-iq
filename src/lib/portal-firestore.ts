@@ -1,10 +1,16 @@
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
+  linkWithCredential,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
+  updateProfile,
   createUserWithEmailAndPassword,
   type User,
 } from 'firebase/auth';
@@ -51,6 +57,7 @@ import {
   DEFAULT_STAT_WIDGETS,
   DEFAULT_STATS_CONFIG,
 } from '../data/defaultPortalData';
+import { sanitizeLogoUrl } from '../data/portalAssets';
 import {
   extractSpreadsheetId,
   isMeaningfulShortage,
@@ -411,6 +418,7 @@ export async function loadPublicSettings(): Promise<PortalSettingsPublic> {
         typeof d.sheetsInquiryEnabled === 'boolean'
           ? d.sheetsInquiryEnabled
           : DEFAULT_PUBLIC_SETTINGS.sheetsInquiryEnabled,
+      logoUrl: sanitizeLogoUrl(d.logoUrl || DEFAULT_PUBLIC_SETTINGS.logoUrl),
       updatedAt: toIsoString(d.updatedAt),
     };
   } catch (error) {
@@ -1643,6 +1651,7 @@ export async function savePortalSettingsAdmin(
     servicesHomeCount: cleanHomeCount,
     requestPrefix: cleanPrefix,
     sheetsInquiryEnabled: Boolean(settings.sheetsInquiryEnabled),
+    logoUrl: sanitizeLogoUrl(settings.logoUrl || ''),
   };
 
   batch.set(doc(db, 'portal_settings', 'public'), {
@@ -1867,6 +1876,144 @@ export async function toggleAdminStatusOwner(
       `admins/${targetAdmin.uid}`,
     );
   }
+}
+
+export function getCurrentAdminHasPasswordProvider(): boolean {
+  const user = auth.currentUser;
+  if (!user) return false;
+  return user.providerData.some((p) => p.providerId === 'password');
+}
+
+export async function updateOwnAdminCredentials(input: {
+  fullName: string;
+  currentPassword?: string;
+  newPassword?: string;
+}): Promise<{
+  fullName: string;
+  passwordUpdated: boolean;
+  passwordLinked: boolean;
+}> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('ADMIN_NOT_SIGNED_IN');
+  }
+
+  const cleanName = String(input.fullName || '').trim().slice(0, 120);
+  if (cleanName.length < 2) {
+    throw new Error('INVALID_ADMIN_NAME');
+  }
+
+  const newPass = String(input.newPassword || '').trim();
+  const currentPass = String(input.currentPassword || '').trim();
+
+  if (newPass && (newPass.length < 6 || newPass.length > 64)) {
+    throw new Error('PASSWORD_TOO_SHORT');
+  }
+
+  let passwordUpdated = false;
+  let passwordLinked = false;
+
+  if (newPass) {
+    const email = user.email || '';
+    const hasPasswordProvider = user.providerData.some(
+      (p) => p.providerId === 'password',
+    );
+
+    if (hasPasswordProvider) {
+      if (currentPass && email) {
+        try {
+          await reauthenticateWithCredential(
+            user,
+            EmailAuthProvider.credential(email, currentPass),
+          );
+        } catch (err: unknown) {
+          const code = (err as { code?: string })?.code || '';
+          if (
+            code === 'auth/wrong-password' ||
+            code === 'auth/invalid-credential' ||
+            code === 'auth/invalid-login-credentials'
+          ) {
+            throw new Error('WRONG_CURRENT_PASSWORD');
+          }
+          throw mapFirebaseAuthError(err);
+        }
+      }
+      try {
+        await updatePassword(user, newPass);
+        passwordUpdated = true;
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/requires-recent-login') {
+          throw new Error('RECENT_LOGIN_REQUIRED');
+        }
+        throw mapFirebaseAuthError(err);
+      }
+    } else if (email) {
+      const cred = EmailAuthProvider.credential(email, newPass);
+      try {
+        await linkWithCredential(user, cred);
+        passwordUpdated = true;
+        passwordLinked = true;
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/requires-recent-login') {
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await reauthenticateWithPopup(user, provider);
+          await linkWithCredential(user, cred);
+          passwordUpdated = true;
+          passwordLinked = true;
+        } else if (code === 'auth/provider-already-linked') {
+          await updatePassword(user, newPass);
+          passwordUpdated = true;
+        } else {
+          throw mapFirebaseAuthError(err);
+        }
+      }
+    }
+  }
+
+  try {
+    await updateProfile(user, { displayName: cleanName });
+  } catch {
+    // Non-fatal if displayName sync on Auth fails while Firestore succeeds
+  }
+
+  const adminRef = doc(db, 'admins', user.uid);
+  try {
+    const existing = await getDoc(adminRef);
+    if (existing.exists()) {
+      await updateDoc(adminRef, {
+        fullName: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (
+      user.email?.toLowerCase() === BOOTSTRAP_OWNER_EMAIL &&
+      user.emailVerified
+    ) {
+      await setDoc(adminRef, {
+        uid: user.uid,
+        email: user.email,
+        fullName: cleanName,
+        role: 'super_admin',
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      throw new Error('ADMIN_NOT_AUTHORIZED');
+    }
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === 'ADMIN_NOT_AUTHORIZED'
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `admins/${user.uid}`);
+  }
+
+  return { fullName: cleanName, passwordUpdated, passwordLinked };
 }
 
 // ---------------------------------------------------------------------------

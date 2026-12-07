@@ -56,3 +56,77 @@ export function resolveNewsImage(image?: string | null, index = 0): string {
   if (trimmed) return trimmed;
   return FALLBACK_GALLERY[Math.abs(index) % FALLBACK_GALLERY.length];
 }
+
+export function sanitizeLogoUrl(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (value.length > 150000) return '';
+  if (
+    /^https?:\/\//i.test(value) ||
+    value.startsWith('/assets/') ||
+    value.startsWith('./')
+  ) {
+    return value;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(value)) {
+    return value;
+  }
+  return '';
+}
+
+export async function optimizeLogoImageFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('INVALID_IMAGE_FILE');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('IMAGE_TOO_LARGE');
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('IMAGE_READ_FAILED'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('IMAGE_DECODE_FAILED'));
+    el.src = dataUrl;
+  });
+
+  const maxSide = 256;
+  const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+  const width = Math.max(1, Math.round((img.width || maxSide) * scale));
+  const height = Math.max(1, Math.round((img.height || maxSide) * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('CANVAS_UNAVAILABLE');
+  }
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  // Prefer crisp PNG (preserves transparency); fall back to compressed WebP/JPEG if needed
+  const pngOut = canvas.toDataURL('image/png');
+  if (pngOut.length <= 135000) return pngOut;
+
+  for (const quality of [0.9, 0.8, 0.68]) {
+    const webpOut = canvas.toDataURL('image/webp', quality);
+    if (webpOut.length <= 135000 && webpOut.startsWith('data:image/webp')) {
+      return webpOut;
+    }
+  }
+
+  for (const quality of [0.88, 0.75, 0.6]) {
+    const jpgOut = canvas.toDataURL('image/jpeg', quality);
+    if (jpgOut.length <= 135000) return jpgOut;
+  }
+
+  throw new Error('IMAGE_TOO_LARGE');
+}
+

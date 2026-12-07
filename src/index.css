@@ -119,6 +119,18 @@ button {
   outline-offset: 4px;
   box-shadow: 0 5px 14px #052f2b22;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.brand-mark-has-logo {
+  background: #fffdf7;
+}
+
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .nav {
@@ -407,9 +419,23 @@ button {
   font-size: 11px;
   font-weight: 800;
   text-align: center;
+  overflow: hidden;
   box-shadow:
     inset 0 0 25px #d4af371c,
     0 0 20px #d4af371c;
+}
+
+.seal-ring-has-logo {
+  background: radial-gradient(circle, rgba(255, 253, 245, 0.96), rgba(246, 239, 217, 0.92));
+  padding: 8px;
+}
+
+.seal-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
 }
 
 .hero-bottom {
@@ -2119,6 +2145,99 @@ th {
   flex-wrap: wrap;
 }
 
+.settings-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 6px;
+  background: linear-gradient(135deg, #f8f4e8 0%, #f1ead6 100%);
+  border: 1px solid #dfd2b0;
+  border-radius: 13px;
+}
+
+.settings-subtab-btn {
+  flex: 1;
+  min-width: 170px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #2f5145;
+  padding: 11px 14px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  transition: all 0.18s ease;
+}
+
+.settings-subtab-btn:hover {
+  background: rgba(255, 255, 255, 0.7);
+  color: #063d31;
+}
+
+.settings-subtab-btn.active {
+  background: linear-gradient(135deg, #0b6048 0%, #05352c 100%);
+  color: #f6e09e;
+  border-color: #c8a44d;
+  box-shadow: 0 6px 14px rgba(5, 45, 37, 0.18);
+}
+
+.logo-preview-stage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-block: 6px;
+}
+
+.logo-preview-card {
+  border: 1px solid #e2d8be;
+  background: #fffdf7;
+  border-radius: 13px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  align-content: center;
+}
+
+.logo-preview-dark {
+  background: linear-gradient(135deg, #03221d 0%, #074133 100%);
+  border-color: #c6a24b;
+}
+
+.logo-preview-dark .logo-preview-label {
+  color: #e5c66f;
+}
+
+.logo-preview-label {
+  font-size: 11px;
+  font-weight: 900;
+  color: #8c6d27;
+}
+
+.logo-upload-dropzone {
+  border: 1.5px dashed #b99540;
+  background: linear-gradient(135deg, #fbf7ec 0%, #f5edd9 100%);
+  color: #083d31;
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.logo-upload-dropzone:hover {
+  border-color: #08503e;
+  background: #f2e8ce;
+}
+
 @media print {
   .topline,
   .header,
@@ -2244,7 +2363,8 @@ th {
   .profile-details,
   .result-details,
   .stats-grid,
-  .stats-toggles-grid {
+  .stats-toggles-grid,
+  .logo-preview-stage {
     grid-template-columns: 1fr;
   }
   .cta-inner {

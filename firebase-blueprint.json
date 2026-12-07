@@ -324,6 +324,11 @@
           "type": "object",
           "description": "Admin dashboard built-in statistic card visibility toggles."
         },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 150000,
+          "description": "Custom portal logo URL or optimized raster image data URI."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

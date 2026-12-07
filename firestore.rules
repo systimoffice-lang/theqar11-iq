@@ -157,7 +157,7 @@ service cloud.firestore {
 
     function isValidPortalSetting(data) {
       return data.keys().hasAll(['title', 'subtitle', 'requestPrefix', 'sheetsInquiryEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'logoUrl', 'updatedAt'])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
         && data.subtitle is string && data.subtitle.size() <= 200
         && (!('regionLabel' in data) || (data.regionLabel is string && data.regionLabel.size() <= 120))
@@ -171,6 +171,7 @@ service cloud.firestore {
         && (!('servicesDescription' in data) || (data.servicesDescription is string && data.servicesDescription.size() <= 500))
         && (!('servicesHomeCount' in data) || (data.servicesHomeCount is number && data.servicesHomeCount >= 1 && data.servicesHomeCount <= 24))
         && (!('statsConfig' in data) || (data.statsConfig is map && data.statsConfig.keys().size() <= 20))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 150000))
         && data.updatedAt is timestamp;
     }
 
@@ -269,11 +270,22 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(adminId)
-        && isBootstrappedOwner()
+        && isSignedIn()
         && isValidAdmin(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isBootstrappedOwner()
+          || (
+            isAdmin()
+            && request.auth.uid == adminId
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(adminId) && isBootstrappedOwner() && adminId != request.auth.uid;
     }
 

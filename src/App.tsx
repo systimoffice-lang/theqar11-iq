@@ -42,7 +42,11 @@ import {
   DEFAULT_SECTIONS,
   DEFAULT_SERVICES,
 } from './data/defaultPortalData';
-import { heroRoyalHallImg, resolveNewsImage } from './data/portalAssets';
+import {
+  heroRoyalHallImg,
+  resolveNewsImage,
+  sanitizeLogoUrl,
+} from './data/portalAssets';
 import type {
   AdminProfile,
   CitizenProfile,
@@ -186,6 +190,24 @@ export default function App() {
   }, []);
 
   const ticker = useMemo(() => news.filter((n) => n.ticker), [news]);
+  const safeLogoUrl = useMemo(
+    () => sanitizeLogoUrl(settings.logoUrl),
+    [settings.logoUrl],
+  );
+
+  useEffect(() => {
+    if (settings.title) {
+      document.title = settings.title;
+    }
+    if (!safeLogoUrl) return;
+    let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.href = safeLogoUrl;
+  }, [settings.title, safeLogoUrl]);
 
   const setPage = (p: PageTab) => {
     setTab(p);
@@ -312,8 +334,16 @@ export default function App() {
             onClick={() => setPage('home')}
             aria-label="الرئيسية"
           >
-            <div className="brand-mark">
-              <Building2 size={24} />
+            <div className={`brand-mark ${safeLogoUrl ? 'brand-mark-has-logo' : ''}`}>
+              {safeLogoUrl ? (
+                <img
+                  src={safeLogoUrl}
+                  alt={settings.title}
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <Building2 size={24} />
+              )}
             </div>
             <div>
               <strong>{settings.title}</strong>
@@ -451,9 +481,20 @@ export default function App() {
                 </div>
               </div>
               <div className="hero-seal">
-                <div className="seal-ring">
-                  <Building2 size={56} />
-                  <span>خدمة · تواصل · متابعة</span>
+                <div className={`seal-ring ${safeLogoUrl ? 'seal-ring-has-logo' : ''}`}>
+                  {safeLogoUrl ? (
+                    <img
+                      src={safeLogoUrl}
+                      alt={settings.title}
+                      className="seal-logo-img"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <>
+                      <Building2 size={56} />
+                      <span>خدمة · تواصل · متابعة</span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -901,6 +942,7 @@ export default function App() {
             setAdminProfile(null);
             setPage('home');
           }}
+          onAdminProfileUpdated={(updated) => setAdminProfile(updated)}
           onPortalDataChanged={loadPublicPortal}
           onNotice={setNotice}
         />
@@ -910,8 +952,16 @@ export default function App() {
       <footer className="footer">
         <div className="container footer-main">
           <div className="footer-brand">
-            <div className="brand-mark">
-              <Building2 size={22} />
+            <div className={`brand-mark ${safeLogoUrl ? 'brand-mark-has-logo' : ''}`}>
+              {safeLogoUrl ? (
+                <img
+                  src={safeLogoUrl}
+                  alt={settings.title}
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <Building2 size={22} />
+              )}
             </div>
             <button
               type="button"
@@ -924,8 +974,8 @@ export default function App() {
               }}
               aria-label="فتح إدارة البوابة"
             >
-              <b>حركة الصادقون</b>
-              <small>مجموعة المركز</small>
+              <b>{settings.title}</b>
+              <small>{settings.subtitle}</small>
             </button>
           </div>
           <p>

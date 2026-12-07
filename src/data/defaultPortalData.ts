@@ -46,6 +46,7 @@ export const DEFAULT_PUBLIC_SETTINGS: PortalSettingsPublic = {
   servicesHomeCount: 3,
   requestPrefix: 'SQ',
   sheetsInquiryEnabled: true,
+  logoUrl: '',
 };
 
 export const DEFAULT_STAT_WIDGETS: StatWidget[] = [
