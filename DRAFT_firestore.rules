@@ -313,6 +313,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCitizenAuthAlias(data) {
+      return data.keys().hasAll(['id', 'authEmail', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'authEmail', 'updatedAt'])
+        && isValidId(data.id)
+        && data.authEmail is string && data.authEmail.size() >= 10 && data.authEmail.size() <= 150
+        && data.authEmail.matches('^c\\.[a-zA-Z0-9_.]+@citizens\\.theqar9\\.iq$')
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Collection Rules
     // ---------------------------------------------------------
@@ -634,6 +643,24 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']);
       allow delete: if isValidId(trackerId) && isAdmin();
+    }
+
+    // Zero-PII Citizen Auth Alias Pointer: Public get by exact SHA-256 hash ID, listing forbidden, admin writes only.
+    match /citizen_auth_aliases/{aliasId} {
+      allow get: if isValidId(aliasId);
+      allow list: if false;
+      allow create: if isValidId(aliasId)
+        && isAdmin()
+        && isValidCitizenAuthAlias(incoming())
+        && incoming().id == aliasId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(aliasId)
+        && isAdmin()
+        && isValidCitizenAuthAlias(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['authEmail', 'updatedAt']);
+      allow delete: if isValidId(aliasId) && isAdmin();
     }
   }
 }

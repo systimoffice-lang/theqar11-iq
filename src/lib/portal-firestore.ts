@@ -33,8 +33,10 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import {
   auth,
+  buildAnonymizedCitizenAliasEmail,
   canonicalPhone,
   citizenPhoneToEmail,
+  computeCitizenAuthAliasId,
   computeCitizenRegistrationTrackerId,
   computeInquiryRecordId,
   computeTrackerId,
@@ -337,7 +339,20 @@ export async function citizenSignIn(
   if (!isValidPhone(phone)) {
     throw new Error('INVALID_PHONE');
   }
-  const emailCandidates = getCitizenPhoneAuthEmails(phone);
+  const baseCandidates = getCitizenPhoneAuthEmails(phone);
+  const emailCandidates = [...baseCandidates];
+  try {
+    const aliasId = await computeCitizenAuthAliasId(phone);
+    const aliasSnap = await getDoc(doc(db, 'citizen_auth_aliases', aliasId));
+    if (aliasSnap.exists()) {
+      const aliasEmail = String(aliasSnap.data()?.authEmail || '').trim();
+      if (aliasEmail && !emailCandidates.includes(aliasEmail)) {
+        emailCandidates.unshift(aliasEmail);
+      }
+    }
+  } catch {
+    // Ignore alias lookup failure and fall back to canonical phone emails
+  }
   let credential = null;
   let lastAuthErr: unknown = null;
 
@@ -1281,6 +1296,8 @@ export async function createCitizenAdmin(input: {
   }
 
   const email = citizenPhoneToEmail(normalizedPhone);
+  const aliasId = await computeCitizenAuthAliasId(normalizedPhone);
+  let usedAliasEmail: string | null = null;
   let newUid = '';
   try {
     newUid = await runWithSecondaryAuth(async (secAuth) => {
@@ -1290,9 +1307,28 @@ export async function createCitizenAdmin(input: {
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/email-already-in-use') {
-      throw new Error('CITIZEN_PHONE_EXISTS');
+      // No active Firestore profile exists for this phone (already checked above),
+      // so provision an anonymized alias auth account seamlessly without needing Cloud Functions.
+      usedAliasEmail = buildAnonymizedCitizenAliasEmail(aliasId);
+      try {
+        newUid = await runWithSecondaryAuth(async (secAuth) => {
+          const cred = await createUserWithEmailAndPassword(
+            secAuth,
+            usedAliasEmail!,
+            input.password,
+          );
+          return cred.user.uid;
+        });
+      } catch (aliasErr: unknown) {
+        const aliasCode = (aliasErr as { code?: string })?.code || '';
+        if (aliasCode === 'auth/email-already-in-use') {
+          throw new Error('CITIZEN_PHONE_EXISTS');
+        }
+        throw mapFirebaseAuthError(aliasErr);
+      }
+    } else {
+      throw mapFirebaseAuthError(err);
     }
-    throw mapFirebaseAuthError(err);
   }
 
   const payload = {
@@ -1312,6 +1348,15 @@ export async function createCitizenAdmin(input: {
 
   try {
     await setDoc(doc(db, 'citizens', newUid), payload);
+    if (usedAliasEmail) {
+      await setDoc(doc(db, 'citizen_auth_aliases', aliasId), {
+        id: aliasId,
+        authEmail: usedAliasEmail,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(doc(db, 'citizen_auth_aliases', aliasId)).catch(() => undefined);
+    }
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message : String(error || '');
     if (rawMsg.includes('Missing or insufficient permissions') || rawMsg.includes('permission-denied')) {
@@ -1400,7 +1445,7 @@ export async function updateCitizenAdmin(
 export async function resetCitizenPasswordAdmin(
   uid: string,
   newPassword: string,
-): Promise<void> {
+): Promise<{ newUid: string; citizen?: CitizenProfile }> {
   if (newPassword.length < 6 || newPassword.length > 64) {
     throw new Error('PASSWORD_TOO_SHORT');
   }
@@ -1410,16 +1455,117 @@ export async function resetCitizenPasswordAdmin(
       'resetCitizenPassword',
     );
     const res = await fn({ uid, newPassword });
-    if (!res.data?.ok) {
-      throw new Error('FUNCTIONS_REQUIRED_FOR_PASSWORD_RESET');
+    if (res.data?.ok) {
+      return { newUid: uid };
     }
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
     if (code === 'functions/permission-denied') {
       throw new Error('ADMIN_UNAUTHORIZED');
     }
-    throw new Error('FUNCTIONS_REQUIRED_FOR_PASSWORD_RESET');
+    // Cloud Functions unavailable or not deployed -> seamlessly re-issue citizen Auth account & migrate profile
   }
+
+  const oldRef = doc(db, 'citizens', uid);
+  let oldSnap;
+  try {
+    oldSnap = await getDoc(oldRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `citizens/${uid}`);
+  }
+  if (!oldSnap.exists()) {
+    throw new Error('CITIZEN_NOT_FOUND');
+  }
+
+  const oldProfile = mapCitizenDoc(uid, oldSnap.data() as Record<string, unknown>);
+  const aliasId = await computeCitizenAuthAliasId(oldProfile.phone);
+  const aliasEmail = buildAnonymizedCitizenAliasEmail(aliasId);
+
+  let newUid = '';
+  try {
+    newUid = await runWithSecondaryAuth(async (secAuth) => {
+      const cred = await createUserWithEmailAndPassword(secAuth, aliasEmail, newPassword);
+      return cred.user.uid;
+    });
+  } catch (err: unknown) {
+    throw mapFirebaseAuthError(err);
+  }
+
+  const newPayload: Record<string, unknown> = {
+    uid: newUid,
+    phone: oldProfile.phone,
+    fullName: oldProfile.fullName,
+    motherName: oldProfile.motherName,
+    address: oldProfile.address,
+    occupation: oldProfile.occupation,
+    education: oldProfile.education,
+    notes: oldProfile.notes,
+    status: oldProfile.status,
+    createdBy: oldProfile.createdBy || auth.currentUser?.uid || '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (oldProfile.supportersForm) {
+    newPayload.supportersForm = oldProfile.supportersForm;
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'citizens', newUid), newPayload);
+  batch.set(doc(db, 'citizen_auth_aliases', aliasId), {
+    id: aliasId,
+    authEmail: aliasEmail,
+    updatedAt: serverTimestamp(),
+  });
+  batch.delete(oldRef);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `citizens/${newUid}`);
+  }
+
+  // Re-link citizen requests & registrations from oldUid to newUid (best-effort)
+  try {
+    const reqsSnap = await getDocs(
+      query(collection(db, 'requests'), where('citizenUid', '==', uid), limit(200)),
+    );
+    if (!reqsSnap.empty) {
+      const linkBatch = writeBatch(db);
+      reqsSnap.docs.forEach((d) => {
+        linkBatch.update(d.ref, {
+          citizenUid: newUid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await linkBatch.commit();
+    }
+    await linkMatchingRequestsForPhone(oldProfile.phone, newUid).catch(() => 0);
+
+    const regsSnap = await getDocs(
+      query(collection(db, 'citizen_registrations'), where('citizenUid', '==', uid), limit(50)),
+    );
+    if (!regsSnap.empty) {
+      const regBatch = writeBatch(db);
+      regsSnap.docs.forEach((d) => {
+        regBatch.update(d.ref, {
+          citizenUid: newUid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await regBatch.commit();
+    }
+  } catch {
+    // Non-fatal if background request re-linking fails
+  }
+
+  return {
+    newUid,
+    citizen: {
+      ...oldProfile,
+      uid: newUid,
+      updatedAt: new Date().toISOString(),
+    },
+  };
 }
 
 export async function deleteCitizenAdmin(uid: string): Promise<void> {

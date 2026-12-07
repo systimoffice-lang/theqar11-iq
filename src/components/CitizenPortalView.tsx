@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock3,
+  Eye,
+  EyeOff,
   LogIn,
   LogOut,
   Plus,
@@ -56,6 +58,7 @@ export function CitizenPortalView({
   const [authMode, setAuthMode] = useState<CitizenAuthMode>('login');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -415,17 +418,28 @@ export function CitizenPortalView({
                 }}
                 placeholder="رقم الهاتف (اليوزر) - مثال: 07701234567"
               />
-              <input
-                required
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (loginError) setLoginError('');
-                }}
-                placeholder="الرمز السري للدخول"
-              />
+              <div className="password-input-wrap">
+                <input
+                  required
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
+                  placeholder="الرمز السري للدخول"
+                />
+                <button
+                  type="button"
+                  className="password-eye-btn"
+                  onClick={() => setShowPassword((v) => !v)}
+                  title={showPassword ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                  aria-label={showPassword ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
               <button
                 className="btn btn-primary"
                 type="submit"

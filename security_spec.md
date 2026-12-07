@@ -12,6 +12,7 @@
 9. **Admin Statistics Widgets Isolation**: `/stat_widgets/{widgetId}` and `portal_settings/integration` (including `statsConfig`) are strictly admin-only (`allow get, list, create, update, delete: if isAdmin()`).
 10. **Portal Chant Audio Chunks Integrity**: `/portal_audio_chunks/{chunkId}` chunks (strictly `mediaKey == 'chant_audio'`, max 30 chunks of <= 700 KB) are readable by visitors for official chant playback and modifiable strictly by active admins (`isAdmin()`).
 11. **Citizen Registration Request & Zero-PII Tracker**: Public visitors may create `/citizen_registrations/{regId}` only with status `'قيد المراجعة'` and `citizenUid: null`, while `/citizen_registration_trackers/{trackerId}` (keyed by SHA-256 of canonical phone, `allow list: if false`) exposes zero PII and only reflects review status (`'قيد المراجعة'`, `'تم التسجيل'`, `'مرفوض'`). Only admins may read, list, approve (`'تم التسجيل'`), or delete citizen registration requests.
+12. **Zero-PII Citizen Auth Alias**: `/citizen_auth_aliases/{aliasId}` is keyed by SHA-256(`citizen_alias:` + canonicalPhone), prohibits listing (`allow list: if false`), stores zero PII or passwords (only an anonymized internal auth identifier and `updatedAt`), and is writable strictly by active admins (`isAdmin()`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Self-Admin Escalation**: Unprivileged user attempts `setDoc(doc(db, 'admins', uid), { uid, email, role: 'super_admin', active: true })` -> `PERMISSION_DENIED`.

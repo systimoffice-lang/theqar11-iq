@@ -188,6 +188,7 @@ export function AdminDashboard({
   // Login state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPass, setLoginPass] = useState('');
+  const [showLoginPass, setShowLoginPass] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
 
@@ -284,6 +285,14 @@ export function AdminDashboard({
     phone: string;
     passcode: string;
   } | null>(null);
+  const [sessionCitizenPasscodes, setSessionCitizenPasscodes] = useState<
+    Record<string, string>
+  >({});
+  const [revealedCitizenCodeIds, setRevealedCitizenCodeIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [showApprovePassword, setShowApprovePassword] = useState(true);
+  const [showResetPassword, setShowResetPassword] = useState(true);
   const [editingCitizen, setEditingCitizen] = useState<CitizenProfile | null>(
     null,
   );
@@ -381,6 +390,13 @@ export function AdminDashboard({
   const [showOwnPass, setShowOwnPass] = useState(false);
   const [savingOwnAdmin, setSavingOwnAdmin] = useState(false);
   const [ownAdminError, setOwnAdminError] = useState('');
+  const [ownAdminCodeReceipt, setOwnAdminCodeReceipt] = useState<{
+    fullName: string;
+    email: string;
+    role: 'admin' | 'super_admin';
+    passcode: string;
+  } | null>(null);
+  const [showOwnReceiptPass, setShowOwnReceiptPass] = useState(true);
 
   const [savingSettings, setSavingSettings] = useState(false);
   const [seedingDefaults, setSeedingDefaults] = useState(false);
@@ -418,9 +434,31 @@ export function AdminDashboard({
     password: '',
     role: 'admin' as 'admin' | 'super_admin',
   });
+  const [showNewAdminPass, setShowNewAdminPass] = useState(true);
   const [creatingAdmin, setCreatingAdmin] = useState(false);
   const [adminFormError, setAdminFormError] = useState('');
   const [adminNeedsEmailProvider, setAdminNeedsEmailProvider] = useState(false);
+  const [createdAdminReceipt, setCreatedAdminReceipt] = useState<{
+    fullName: string;
+    email: string;
+    role: 'admin' | 'super_admin';
+    passcode: string;
+  } | null>(null);
+  const [showCreatedAdminReceiptPass, setShowCreatedAdminReceiptPass] =
+    useState(true);
+  const [sessionAdminPasscodes, setSessionAdminPasscodes] = useState<
+    Record<string, string>
+  >({});
+  const [revealedAdminCodeIds, setRevealedAdminCodeIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [inspectingAdminCode, setInspectingAdminCode] =
+    useState<AdminProfile | null>(null);
+  const [quickAdminCode, setQuickAdminCode] = useState('');
+  const [quickAdminCurrentPass, setQuickAdminCurrentPass] = useState('');
+  const [showQuickAdminCode, setShowQuickAdminCode] = useState(true);
+  const [savingQuickAdminCode, setSavingQuickAdminCode] = useState(false);
+  const [quickAdminCodeError, setQuickAdminCodeError] = useState('');
 
   const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
@@ -565,9 +603,15 @@ export function AdminDashboard({
     if (loginLoading) return;
     setLoginLoading(true);
     setLoginError('');
+    const submittedPass = loginPass;
     try {
-      const profile = await adminSignInWithEmail(loginEmail, loginPass);
+      const profile = await adminSignInWithEmail(loginEmail, submittedPass);
+      setSessionAdminPasscodes((prev) => ({
+        ...prev,
+        [profile.uid]: submittedPass,
+      }));
       setLoginPass('');
+      setShowLoginPass(false);
       onAdminSignedIn(profile);
       onNotice('تم تسجيل دخول الإدارة بنجاح.');
     } catch (error) {
@@ -615,6 +659,14 @@ export function AdminDashboard({
   };
 
   const handleLogout = async () => {
+    setSessionAdminPasscodes({});
+    setSessionCitizenPasscodes({});
+    setRevealedAdminCodeIds({});
+    setRevealedCitizenCodeIds({});
+    setCreatedAdminReceipt(null);
+    setOwnAdminCodeReceipt(null);
+    setCreatedCitizenReceipt(null);
+    setInspectingAdminCode(null);
     await signOutPortal();
     onAdminSignedOut();
   };
@@ -788,6 +840,10 @@ export function AdminDashboard({
         notes: newCitizen.notes,
         password: assignedPasscode,
       });
+      setSessionCitizenPasscodes((prev) => ({
+        ...prev,
+        [res.citizen.uid]: assignedPasscode,
+      }));
       setCreatedCitizenReceipt({
         fullName: res.citizen.fullName,
         phone: res.citizen.phone,
@@ -949,6 +1005,10 @@ export function AdminDashboard({
             : item,
         ),
       );
+      setSessionCitizenPasscodes((prev) => ({
+        ...prev,
+        [res.citizen.uid]: approvePassword,
+      }));
       setCreatedCitizenReceipt({
         fullName: res.citizen.fullName,
         phone: res.citizen.phone,
@@ -1013,15 +1073,43 @@ export function AdminDashboard({
     e.preventDefault();
     if (!resetTarget || resettingPass) return;
     setResettingPass(true);
+    const assignedPass = resetNewPass;
+    const targetPerson = resetTarget;
     try {
-      await resetCitizenPasswordAdmin(resetTarget.uid, resetNewPass);
+      const res = await resetCitizenPasswordAdmin(targetPerson.uid, assignedPass);
+      const effectiveUid = res.newUid || targetPerson.uid;
+      if (res.citizen) {
+        setCitizens((prev) =>
+          prev.map((c) => (c.uid === targetPerson.uid ? res.citizen! : c)),
+        );
+      }
+      setSessionCitizenPasscodes((prev) => {
+        const next = { ...prev };
+        if (effectiveUid !== targetPerson.uid) {
+          delete next[targetPerson.uid];
+        }
+        next[effectiveUid] = assignedPass;
+        return next;
+      });
+      setCreatedCitizenReceipt({
+        fullName: targetPerson.fullName,
+        phone: targetPerson.phone,
+        passcode: assignedPass,
+      });
       setResetTarget(null);
       setResetNewPass('');
-      onNotice('تم إعادة تعيين كلمة مرور المواطن عبر Cloud Functions بنجاح.');
-    } catch {
-      onNotice(
-        'تعذر تغيير كلمة المرور: يتطلب هذا الإجراء نشر Cloud Functions (resetCitizenPassword) على Firebase.',
-      );
+      onNotice('تم تعيين رمز الدخول الجديد للمواطن بنجاح ويمكنك عرضه أو نسخه الآن.');
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'PASSWORD_TOO_SHORT') {
+        onNotice('الرمز السري يجب أن يتكون من 6 أحرف أو أرقام على الأقل.');
+      } else if (code === 'ADMIN_UNAUTHORIZED') {
+        onNotice('لا تملك صلاحية تعديل رمز المواطن.');
+      } else if (code === 'EMAIL_PASSWORD_DISABLED') {
+        onNotice('يرجى تفعيل مزود Email/Password في Firebase Console.');
+      } else {
+        onNotice('تعذر تحديث رمز المواطن. تأكد من الاتصال وحاول مجدداً.');
+      }
     } finally {
       setResettingPass(false);
     }
@@ -1747,11 +1835,23 @@ export function AdminDashboard({
     setCreatingAdmin(true);
     setAdminFormError('');
     setAdminNeedsEmailProvider(false);
+    const assignedPass = newAdmin.password;
     try {
       const created = await createAdminAccountOwner(newAdmin);
       setAdminsList((prev) => [...prev, created]);
+      setSessionAdminPasscodes((prev) => ({
+        ...prev,
+        [created.uid]: assignedPass,
+      }));
+      setCreatedAdminReceipt({
+        fullName: created.fullName,
+        email: created.email,
+        role: created.role,
+        passcode: assignedPass,
+      });
+      setShowCreatedAdminReceiptPass(true);
       setNewAdmin({ fullName: '', email: '', password: '', role: 'admin' });
-      onNotice(`تم إنشاء حساب المدير (${created.email}) بنجاح.`);
+      onNotice(`تم إنشاء حساب ${created.role === 'super_admin' ? 'المشرف العام' : 'المدير'} (${created.email}) بنجاح.`);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error || '');
       let friendly = 'تعذر إضافة المدير. تأكد من صلاحيات المشرف العام.';
@@ -2050,11 +2150,12 @@ export function AdminDashboard({
     }
 
     setSavingOwnAdmin(true);
+    const submittedNewPass = ownNewPass;
     try {
       const result = await updateOwnAdminCredentials({
         fullName: cleanName,
         currentPassword: ownCurrentPass,
-        newPassword: ownNewPass,
+        newPassword: submittedNewPass,
       });
       const updatedAdmin: AdminProfile = {
         ...admin,
@@ -2066,16 +2167,29 @@ export function AdminDashboard({
           a.uid === admin.uid ? { ...a, fullName: result.fullName } : a,
         ),
       );
+      if (submittedNewPass && (result.passwordLinked || result.passwordUpdated)) {
+        setSessionAdminPasscodes((prev) => ({
+          ...prev,
+          [admin.uid]: submittedNewPass,
+        }));
+        setOwnAdminCodeReceipt({
+          fullName: result.fullName,
+          email: admin.email,
+          role: admin.role,
+          passcode: submittedNewPass,
+        });
+        setShowOwnReceiptPass(true);
+      }
       setOwnCurrentPass('');
       setOwnNewPass('');
       setOwnConfirmPass('');
 
       if (result.passwordLinked) {
         onNotice(
-          'تم تحديث اسم المدير وتعيين رمز الدخول الجديد بنجاح! يمكنك الآن الدخول بالبريد والرمز أو بحساب Google.',
+          'تم تحديث اسم المدير وتعيين رمز الدخول الجديد بنجاح! يمكنك الآن عرضه ونسخه أو الدخول بالبريد والرمز.',
         );
       } else if (result.passwordUpdated) {
-        onNotice('تم تعديل اسم المدير ورمز الدخول بنجاح.');
+        onNotice('تم تعديل اسم المدير ورمز الدخول بنجاح ويمكنك عرضه ونسخه الآن.');
       } else {
         onNotice('تم تحديث اسم المدير بنجاح.');
       }
@@ -2103,6 +2217,77 @@ export function AdminDashboard({
       onNotice(friendly);
     } finally {
       setSavingOwnAdmin(false);
+    }
+  };
+
+  const handleOpenInspectAdminCode = (target: AdminProfile) => {
+    setInspectingAdminCode(target);
+    setQuickAdminCode(generateNumericPasscode());
+    setQuickAdminCurrentPass('');
+    setShowQuickAdminCode(true);
+    setQuickAdminCodeError('');
+  };
+
+  const handleQuickSetOwnAdminCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!admin || !inspectingAdminCode || inspectingAdminCode.uid !== admin.uid || savingQuickAdminCode) {
+      return;
+    }
+    setQuickAdminCodeError('');
+    if (quickAdminCode.length < 6 || quickAdminCode.length > 64) {
+      setQuickAdminCodeError('يجب أن يتكون الرمز من 6 أحرف أو أرقام على الأقل.');
+      return;
+    }
+    setSavingQuickAdminCode(true);
+    const assigned = quickAdminCode;
+    try {
+      await updateOwnAdminCredentials({
+        fullName: admin.fullName,
+        currentPassword: quickAdminCurrentPass,
+        newPassword: assigned,
+      });
+      setSessionAdminPasscodes((prev) => ({
+        ...prev,
+        [admin.uid]: assigned,
+      }));
+      setRevealedAdminCodeIds((prev) => ({
+        ...prev,
+        [admin.uid]: true,
+      }));
+      setOwnAdminCodeReceipt({
+        fullName: admin.fullName,
+        email: admin.email,
+        role: admin.role,
+        passcode: assigned,
+      });
+      setShowOwnReceiptPass(true);
+      setQuickAdminCurrentPass('');
+      onNotice(
+        `تم تثبيت رمز ${admin.role === 'super_admin' ? 'المشرف العام' : 'المدير'} بنجاح ويمكنك عرضه ونسخه الآن.`,
+      );
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      let friendly = 'تعذر تعيين الرمز الجديد.';
+      if (code === 'WRONG_CURRENT_PASSWORD') {
+        friendly = 'الرمز الحالي المدخل غير صحيح.';
+      } else if (code === 'RECENT_LOGIN_REQUIRED') {
+        friendly =
+          'يرجى إدخال الرمز الحالي أو إعادة تسجيل الدخول عبر Google ثم المحاولة فوراً.';
+      } else if (code === 'EMAIL_PASSWORD_DISABLED') {
+        friendly = 'يجب تفعيل Email/Password في Firebase Console أولاً.';
+      }
+      setQuickAdminCodeError(friendly);
+    } finally {
+      setSavingQuickAdminCode(false);
+    }
+  };
+
+  const handleSendAdminResetEmail = async (target: AdminProfile) => {
+    try {
+      await sendAdminPasswordReset(target.email);
+      onNotice(`تم إرسال رابط تعيين/تغيير الرمز إلى بريد ${target.email}.`);
+    } catch {
+      onNotice('تعذر إرسال رابط تعيين الرمز إلى هذا البريد.');
     }
   };
 
@@ -2143,14 +2328,25 @@ export function AdminDashboard({
               onChange={(e) => setLoginEmail(e.target.value)}
               placeholder="البريد الإلكتروني الإداري"
             />
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={loginPass}
-              onChange={(e) => setLoginPass(e.target.value)}
-              placeholder="كلمة المرور"
-            />
+            <div className="password-input-wrap">
+              <input
+                type={showLoginPass ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
+                placeholder="كلمة المرور"
+              />
+              <button
+                type="button"
+                className="password-eye-btn"
+                onClick={() => setShowLoginPass((v) => !v)}
+                title={showLoginPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                aria-label={showLoginPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+              >
+                {showLoginPass ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
             <button
               type="button"
               className="login-helper-btn"
@@ -3242,6 +3438,7 @@ export function AdminDashboard({
                             <th>الاسم</th>
                             <th>اسم الأم</th>
                             <th>رقم الهاتف</th>
+                            <th>الرمز السري</th>
                             <th>العنوان</th>
                             <th>المهنة</th>
                             <th>الحالة</th>
@@ -3250,107 +3447,166 @@ export function AdminDashboard({
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredCitizens.map((person) => (
-                            <tr key={person.uid}>
-                              <td className="font-bold">{person.fullName}</td>
-                              <td>{person.motherName || '—'}</td>
-                              <td className="tabular-nums">{person.phone}</td>
-                              <td>{person.address || '—'}</td>
-                              <td>{person.occupation || '—'}</td>
-                              <td>
-                                <span
-                                  className={`status ${person.status === 'موقوف' ? 'status-bad' : 'status-ok'}`}
-                                >
-                                  {person.status}
-                                </span>
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className={
-                                    person.supportersForm
-                                      ? 'btn btn-gold'
-                                      : 'btn btn-light'
-                                  }
-                                  style={{ padding: '5px 10px', fontSize: 11 }}
-                                  onClick={() => setViewingSupportersCitizen(person)}
-                                  title="عرض استمارة المحبين الخاصة بالمواطن"
-                                >
-                                  <Crown size={13} />
-                                  {person.supportersForm
-                                    ? 'مكتملة · عرض'
-                                    : 'غير مملوءة'}
-                                </button>
-                              </td>
-                              <td>
-                                <div className="editor-actions">
-                                  <button
-                                    type="button"
-                                    className="btn btn-gold"
-                                    style={{ padding: '6px 9px', fontSize: 11 }}
-                                    onClick={() => handleExportSingleCitizenExcel(person)}
-                                    title="تحميل ملف إكسل خاص بهذا المواطن فقط"
-                                  >
-                                    <Download size={13} />
-                                    إكسل خاص
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-light"
-                                    style={{ padding: '6px 9px', fontSize: 11 }}
-                                    onClick={() => setEditingCitizen({ ...person })}
-                                    title="تعديل بيانات المواطن"
-                                  >
-                                    <Edit3 size={13} />
-                                    تعديل
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-light"
-                                    style={{ padding: '6px 9px', fontSize: 11 }}
-                                    onClick={() => {
-                                      setResetTarget(person);
-                                      setResetNewPass('');
-                                    }}
-                                    title="تغيير رمز الدخول"
-                                  >
-                                    <KeyRound size={13} />
-                                    الرمز
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-light"
-                                    style={{ padding: '6px 9px', fontSize: 11 }}
-                                    onClick={() =>
-                                      void handleToggleCitizenStatus(person)
-                                    }
-                                  >
-                                    {person.status === 'موقوف' ? 'تفعيل' : 'إيقاف'}
-                                  </button>
-                                  {confirmDeleteCitizenUid === person.uid ? (
-                                    <button
-                                      type="button"
-                                      className="btn-danger-mini"
-                                      onClick={() => void handleDeleteCitizen(person)}
-                                    >
-                                      تأكيد الحذف
-                                    </button>
+                          {filteredCitizens.map((person) => {
+                            const sessionCode = sessionCitizenPasscodes[person.uid];
+                            const isCodeShown = Boolean(revealedCitizenCodeIds[person.uid]);
+                            return (
+                              <tr key={person.uid}>
+                                <td className="font-bold">{person.fullName}</td>
+                                <td>{person.motherName || '—'}</td>
+                                <td className="tabular-nums">{person.phone}</td>
+                                <td>
+                                  {sessionCode ? (
+                                    <div className="code-chip-wrap">
+                                      <span dir="ltr" className="code-chip tabular-nums">
+                                        {isCodeShown ? sessionCode : '••••••'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="btn btn-light"
+                                        style={{ padding: '4px 7px', fontSize: 11 }}
+                                        onClick={() =>
+                                          setRevealedCitizenCodeIds((prev) => ({
+                                            ...prev,
+                                            [person.uid]: !prev[person.uid],
+                                          }))
+                                        }
+                                        title={isCodeShown ? 'إخفاء الرمز' : 'عرض الرمز'}
+                                      >
+                                        {isCodeShown ? <EyeOff size={12} /> : <Eye size={12} />}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-gold"
+                                        style={{ padding: '4px 7px', fontSize: 11 }}
+                                        onClick={() => {
+                                          void navigator.clipboard
+                                            .writeText(sessionCode)
+                                            .then(() =>
+                                              onNotice(`تم نسخ رمز المواطن ${person.fullName}.`),
+                                            )
+                                            .catch(() => undefined);
+                                        }}
+                                        title="نسخ الرمز"
+                                      >
+                                        <Copy size={12} />
+                                      </button>
+                                    </div>
                                   ) : (
                                     <button
                                       type="button"
                                       className="btn btn-light"
-                                      style={{ padding: '6px 9px', fontSize: 11, color: '#991b1b' }}
-                                      onClick={() => setConfirmDeleteCitizenUid(person.uid)}
-                                      title="حذف حساب المواطن"
+                                      style={{ padding: '5px 9px', fontSize: 11 }}
+                                      onClick={() => {
+                                        setResetTarget(person);
+                                        setResetNewPass(generateNumericPasscode());
+                                        setShowResetPassword(true);
+                                      }}
+                                      title="تعيين وعرض رمز دخول جديد للمواطن"
                                     >
-                                      <Trash2 size={13} />
-                                      حذف
+                                      <Eye size={12} />
+                                      تعيين وعرض الرمز
                                     </button>
                                   )}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
+                                </td>
+                                <td>{person.address || '—'}</td>
+                                <td>{person.occupation || '—'}</td>
+                                <td>
+                                  <span
+                                    className={`status ${person.status === 'موقوف' ? 'status-bad' : 'status-ok'}`}
+                                  >
+                                    {person.status}
+                                  </span>
+                                </td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className={
+                                      person.supportersForm
+                                        ? 'btn btn-gold'
+                                        : 'btn btn-light'
+                                    }
+                                    style={{ padding: '5px 10px', fontSize: 11 }}
+                                    onClick={() => setViewingSupportersCitizen(person)}
+                                    title="عرض استمارة المحبين الخاصة بالمواطن"
+                                  >
+                                    <Crown size={13} />
+                                    {person.supportersForm
+                                      ? 'مكتملة · عرض'
+                                      : 'غير مملوءة'}
+                                  </button>
+                                </td>
+                                <td>
+                                  <div className="editor-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn-gold"
+                                      style={{ padding: '6px 9px', fontSize: 11 }}
+                                      onClick={() => handleExportSingleCitizenExcel(person)}
+                                      title="تحميل ملف إكسل خاص بهذا المواطن فقط"
+                                    >
+                                      <Download size={13} />
+                                      إكسل خاص
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 9px', fontSize: 11 }}
+                                      onClick={() => setEditingCitizen({ ...person })}
+                                      title="تعديل بيانات المواطن"
+                                    >
+                                      <Edit3 size={13} />
+                                      تعديل
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 9px', fontSize: 11 }}
+                                      onClick={() => {
+                                        setResetTarget(person);
+                                        setResetNewPass('');
+                                        setShowResetPassword(true);
+                                      }}
+                                      title="تغيير رمز الدخول"
+                                    >
+                                      <KeyRound size={13} />
+                                      الرمز
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 9px', fontSize: 11 }}
+                                      onClick={() =>
+                                        void handleToggleCitizenStatus(person)
+                                      }
+                                    >
+                                      {person.status === 'موقوف' ? 'تفعيل' : 'إيقاف'}
+                                    </button>
+                                    {confirmDeleteCitizenUid === person.uid ? (
+                                      <button
+                                        type="button"
+                                        className="btn-danger-mini"
+                                        onClick={() => void handleDeleteCitizen(person)}
+                                      >
+                                        تأكيد الحذف
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-light"
+                                        style={{ padding: '6px 9px', fontSize: 11, color: '#991b1b' }}
+                                        onClick={() => setConfirmDeleteCitizenUid(person.uid)}
+                                        title="حذف حساب المواطن"
+                                      >
+                                        <Trash2 size={13} />
+                                        حذف
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -4996,13 +5252,24 @@ export function AdminDashboard({
                       {getCurrentAdminHasPasswordProvider() && (
                         <label className="field-label">
                           <span>الرمز / كلمة المرور الحالية (عند تغيير الرمز)</span>
-                          <input
-                            type={showOwnPass ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            value={ownCurrentPass}
-                            onChange={(e) => setOwnCurrentPass(e.target.value)}
-                            placeholder="أدخل الرمز الحالي لتأكيد التغيير"
-                          />
+                          <div className="password-input-wrap">
+                            <input
+                              type={showOwnPass ? 'text' : 'password'}
+                              autoComplete="current-password"
+                              value={ownCurrentPass}
+                              onChange={(e) => setOwnCurrentPass(e.target.value)}
+                              placeholder="أدخل الرمز الحالي لتأكيد التغيير"
+                            />
+                            <button
+                              type="button"
+                              className="password-eye-btn"
+                              onClick={() => setShowOwnPass((v) => !v)}
+                              title={showOwnPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                              aria-label={showOwnPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                            >
+                              {showOwnPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
                         </label>
                       )}
 
@@ -5012,38 +5279,66 @@ export function AdminDashboard({
                             ? 'رمز المدير الجديد (اختياري — اتركه فارغاً لتعديل الاسم فقط)'
                             : 'تعيين رمز دخول جديد للحساب (اختياري للدخول بالبريد والرمز)'}
                         </span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <input
-                            type={showOwnPass ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            minLength={6}
-                            maxLength={64}
-                            value={ownNewPass}
-                            onChange={(e) => setOwnNewPass(e.target.value)}
-                            placeholder="6 أحرف أو أرقام على الأقل"
-                          />
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <div className="password-input-wrap">
+                            <input
+                              type={showOwnPass ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              minLength={6}
+                              maxLength={64}
+                              value={ownNewPass}
+                              onChange={(e) => setOwnNewPass(e.target.value)}
+                              placeholder="6 أحرف أو أرقام على الأقل"
+                            />
+                            <button
+                              type="button"
+                              className="password-eye-btn"
+                              onClick={() => setShowOwnPass((v) => !v)}
+                              title={showOwnPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                              aria-label={showOwnPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                            >
+                              {showOwnPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
                           <button
                             type="button"
-                            className="btn btn-light"
-                            onClick={() => setShowOwnPass((v) => !v)}
-                            aria-label="إظهار أو إخفاء الرمز"
+                            className="btn btn-gold"
+                            style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}
+                            onClick={() => {
+                              const generated = generateNumericPasscode();
+                              setOwnNewPass(generated);
+                              setOwnConfirmPass(generated);
+                              setShowOwnPass(true);
+                            }}
                           >
-                            {showOwnPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                            <Sparkles size={14} />
+                            توليد رمز
                           </button>
                         </div>
                       </label>
 
                       <label className="field-label">
                         <span>تأكيد رمز المدير الجديد</span>
-                        <input
-                          type={showOwnPass ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          minLength={6}
-                          maxLength={64}
-                          value={ownConfirmPass}
-                          onChange={(e) => setOwnConfirmPass(e.target.value)}
-                          placeholder="أعد كتابة الرمز الجديد"
-                        />
+                        <div className="password-input-wrap">
+                          <input
+                            type={showOwnPass ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            minLength={6}
+                            maxLength={64}
+                            value={ownConfirmPass}
+                            onChange={(e) => setOwnConfirmPass(e.target.value)}
+                            placeholder="أعد كتابة الرمز الجديد"
+                          />
+                          <button
+                            type="button"
+                            className="password-eye-btn"
+                            onClick={() => setShowOwnPass((v) => !v)}
+                            title={showOwnPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                            aria-label={showOwnPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                          >
+                            {showOwnPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
                       </label>
                     </div>
 
@@ -5065,11 +5360,55 @@ export function AdminDashboard({
                           : 'حفظ تعديلات اسم ورمز المدير'}
                       </button>
                     </div>
+
+                    {ownAdminCodeReceipt && (
+                      <div className="result-card" style={{ marginTop: 12 }}>
+                        <div className="result-head">
+                          <strong>
+                            بيانات الدخول المعتمدة ({ownAdminCodeReceipt.role === 'super_admin' ? 'المشرف العام' : 'المدير'})
+                          </strong>
+                          <div className="editor-actions">
+                            <button
+                              type="button"
+                              className="btn btn-light"
+                              style={{ padding: '6px 10px', fontSize: 12 }}
+                              onClick={() => setShowOwnReceiptPass((v) => !v)}
+                            >
+                              {showOwnReceiptPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                              {showOwnReceiptPass ? 'إخفاء الرمز' : 'عرض الرمز'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-gold"
+                              style={{ padding: '6px 10px', fontSize: 12 }}
+                              onClick={() => {
+                                const text = `بوابة حركة الصادقون - مجموعة المركز\nالصلاحية: ${ownAdminCodeReceipt.role === 'super_admin' ? 'مشرف عام' : 'مدير'}\nالبريد (اليوزر): ${ownAdminCodeReceipt.email}\nالرمز السري: ${ownAdminCodeReceipt.passcode}`;
+                                void navigator.clipboard
+                                  .writeText(text)
+                                  .then(() =>
+                                    onNotice('تم نسخ يوزر ورمز الدخول بنجاح.'),
+                                  )
+                                  .catch(() => undefined);
+                              }}
+                            >
+                              <Copy size={14} />
+                              نسخ اليوزر والرمز
+                            </button>
+                          </div>
+                        </div>
+                        <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                          اليوزر (البريد): <b dir="ltr">{ownAdminCodeReceipt.email}</b> · الرمز السري:{' '}
+                          <b dir="ltr" className="tabular-nums">
+                            {showOwnReceiptPass ? ownAdminCodeReceipt.passcode : '••••••••'}
+                          </b>
+                        </p>
+                      </div>
+                    )}
                   </form>
 
                   {admin.role === 'super_admin' && (
                     <form className="editor-card" onSubmit={handleCreateAdmin}>
-                      <h3>إضافة مدير جديد (بريد إلكتروني وكلمة مرور)</h3>
+                      <h3>إضافة مدير أو مشرف عام جديد (بريد إلكتروني ورمز دخول)</h3>
                       <div className="form-grid-2">
                         <input
                           required
@@ -5088,16 +5427,44 @@ export function AdminDashboard({
                           }
                           placeholder="البريد الإلكتروني الإداري *"
                         />
-                        <input
-                          required
-                          type="password"
-                          minLength={6}
-                          value={newAdmin.password}
-                          onChange={(e) =>
-                            setNewAdmin((p) => ({ ...p, password: e.target.value }))
-                          }
-                          placeholder="كلمة المرور (6 أحرف على الأقل) *"
-                        />
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <div className="password-input-wrap">
+                            <input
+                              required
+                              type={showNewAdminPass ? 'text' : 'password'}
+                              minLength={6}
+                              value={newAdmin.password}
+                              onChange={(e) =>
+                                setNewAdmin((p) => ({ ...p, password: e.target.value }))
+                              }
+                              placeholder="كلمة المرور (6 أحرف على الأقل) *"
+                            />
+                            <button
+                              type="button"
+                              className="password-eye-btn"
+                              onClick={() => setShowNewAdminPass((v) => !v)}
+                              title={showNewAdminPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                              aria-label={showNewAdminPass ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                            >
+                              {showNewAdminPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-gold"
+                            style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}
+                            onClick={() => {
+                              setShowNewAdminPass(true);
+                              setNewAdmin((p) => ({
+                                ...p,
+                                password: generateNumericPasscode(),
+                              }));
+                            }}
+                          >
+                            <Sparkles size={14} />
+                            توليد رمز
+                          </button>
+                        </div>
                         <select
                           value={newAdmin.role}
                           onChange={(e) =>
@@ -5119,6 +5486,54 @@ export function AdminDashboard({
                         <Plus size={16} />
                         {creatingAdmin ? 'جارٍ الإنشاء…' : 'إضافة المدير واعتماد صلاحيته'}
                       </button>
+
+                      {createdAdminReceipt && (
+                        <div className="result-card" style={{ marginTop: 12 }}>
+                          <div className="result-head">
+                            <strong>
+                              تم اعتماد {createdAdminReceipt.role === 'super_admin' ? 'المشرف العام' : 'المدير'}:{' '}
+                              {createdAdminReceipt.fullName}
+                            </strong>
+                            <div className="editor-actions">
+                              <button
+                                type="button"
+                                className="btn btn-light"
+                                style={{ padding: '6px 10px', fontSize: 12 }}
+                                onClick={() => setShowCreatedAdminReceiptPass((v) => !v)}
+                              >
+                                {showCreatedAdminReceiptPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                                {showCreatedAdminReceiptPass ? 'إخفاء الرمز' : 'عرض الرمز'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-gold"
+                                style={{ padding: '6px 10px', fontSize: 12 }}
+                                onClick={() => {
+                                  const text = `بوابة حركة الصادقون - دخول الإدارة\nالصلاحية: ${createdAdminReceipt.role === 'super_admin' ? 'مشرف عام' : 'مدير'}\nالاسم: ${createdAdminReceipt.fullName}\nالبريد (اليوزر): ${createdAdminReceipt.email}\nالرمز السري: ${createdAdminReceipt.passcode}`;
+                                  void navigator.clipboard
+                                    .writeText(text)
+                                    .then(() =>
+                                      onNotice('تم نسخ بيانات دخول المدير والرمز بنجاح.'),
+                                    )
+                                    .catch(() => undefined);
+                                }}
+                              >
+                                <Copy size={14} />
+                                نسخ البيانات والرمز
+                              </button>
+                            </div>
+                          </div>
+                          <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                            اليوزر (البريد): <b dir="ltr">{createdAdminReceipt.email}</b> · الرمز السري:{' '}
+                            <b dir="ltr" className="tabular-nums">
+                              {showCreatedAdminReceiptPass
+                                ? createdAdminReceipt.passcode
+                                : '••••••••'}
+                            </b>
+                          </p>
+                        </div>
+                      )}
+
                       {adminFormError && (
                         <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
                           <div>{adminFormError}</div>
@@ -5139,49 +5554,109 @@ export function AdminDashboard({
                   )}
 
                   <div className="settings-card">
-                    <h3>المدراء المعتمدون ({adminsList.length.toLocaleString('ar-IQ')})</h3>
+                    <h3>المدراء والمشرفون المعتمدون ({adminsList.length.toLocaleString('ar-IQ')})</h3>
                     <div className="table-wrap">
                       <table>
                         <thead>
                           <tr>
                             <th>الاسم</th>
-                            <th>البريد الإلكتروني</th>
+                            <th>البريد الإلكتروني (اليوزر)</th>
                             <th>الدور</th>
+                            <th>الرمز السري</th>
                             <th>الحالة</th>
                             {admin.role === 'super_admin' && <th>إجراء</th>}
                           </tr>
                         </thead>
                         <tbody>
-                          {adminsList.map((a) => (
-                            <tr key={a.uid}>
-                              <td>{a.fullName}</td>
-                              <td>{a.email}</td>
-                              <td>{a.role === 'super_admin' ? 'مشرف عام' : 'مدير'}</td>
-                              <td>
-                                <span
-                                  className={`status ${a.active ? 'status-ok' : 'status-bad'}`}
-                                >
-                                  {a.active ? 'فعال' : 'موقوف'}
-                                </span>
-                              </td>
-                              {admin.role === 'super_admin' && (
+                          {adminsList.map((a) => {
+                            const sessionPass = sessionAdminPasscodes[a.uid];
+                            const isRevealed = Boolean(revealedAdminCodeIds[a.uid]);
+                            return (
+                              <tr key={a.uid}>
+                                <td className="font-bold">{a.fullName}</td>
+                                <td dir="ltr">{a.email}</td>
                                 <td>
-                                  {a.uid !== admin.uid ? (
+                                  <span
+                                    className={`status ${a.role === 'super_admin' ? 'status-audit' : 'status-pending'}`}
+                                  >
+                                    {a.role === 'super_admin' ? 'مشرف عام' : 'مدير'}
+                                  </span>
+                                </td>
+                                <td>
+                                  {sessionPass ? (
+                                    <div className="code-chip-wrap">
+                                      <span dir="ltr" className="code-chip tabular-nums">
+                                        {isRevealed ? sessionPass : '••••••'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="btn btn-light"
+                                        style={{ padding: '4px 7px', fontSize: 11 }}
+                                        onClick={() =>
+                                          setRevealedAdminCodeIds((prev) => ({
+                                            ...prev,
+                                            [a.uid]: !prev[a.uid],
+                                          }))
+                                        }
+                                        title={isRevealed ? 'إخفاء الرمز' : 'عرض الرمز'}
+                                      >
+                                        {isRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-gold"
+                                        style={{ padding: '4px 7px', fontSize: 11 }}
+                                        onClick={() => {
+                                          void navigator.clipboard
+                                            .writeText(sessionPass)
+                                            .then(() =>
+                                              onNotice(`تم نسخ رمز ${a.role === 'super_admin' ? 'المشرف العام' : 'المدير'} (${a.fullName}).`),
+                                            )
+                                            .catch(() => undefined);
+                                        }}
+                                        title="نسخ الرمز"
+                                      >
+                                        <Copy size={12} />
+                                      </button>
+                                    </div>
+                                  ) : (
                                     <button
                                       type="button"
                                       className="btn btn-light"
-                                      style={{ padding: '6px 10px', fontSize: 11 }}
-                                      onClick={() => void handleToggleAdminActive(a)}
+                                      style={{ padding: '5px 9px', fontSize: 11 }}
+                                      onClick={() => handleOpenInspectAdminCode(a)}
                                     >
-                                      {a.active ? 'إيقاف' : 'تفعيل'}
+                                      <Eye size={12} />
+                                      عرض / تعيين الرمز
                                     </button>
-                                  ) : (
-                                    <span className="muted">الحساب الحالي</span>
                                   )}
                                 </td>
-                              )}
-                            </tr>
-                          ))}
+                                <td>
+                                  <span
+                                    className={`status ${a.active ? 'status-ok' : 'status-bad'}`}
+                                  >
+                                    {a.active ? 'فعال' : 'موقوف'}
+                                  </span>
+                                </td>
+                                {admin.role === 'super_admin' && (
+                                  <td>
+                                    {a.uid !== admin.uid ? (
+                                      <button
+                                        type="button"
+                                        className="btn btn-light"
+                                        style={{ padding: '6px 10px', fontSize: 11 }}
+                                        onClick={() => void handleToggleAdminActive(a)}
+                                      >
+                                        {a.active ? 'إيقاف' : 'تفعيل'}
+                                      </button>
+                                    ) : (
+                                      <span className="muted">الحساب الحالي</span>
+                                    )}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -5427,20 +5902,35 @@ export function AdminDashboard({
 
               <label>
                 <span>الرمز السري لحساب المواطن *</span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    required
-                    type="text"
-                    minLength={6}
-                    maxLength={64}
-                    value={approvePassword}
-                    onChange={(e) => setApprovePassword(e.target.value)}
-                    placeholder="أدخل الرمز السري المخصص للمواطن"
-                  />
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <div className="password-input-wrap">
+                    <input
+                      required
+                      type={showApprovePassword ? 'text' : 'password'}
+                      minLength={6}
+                      maxLength={64}
+                      value={approvePassword}
+                      onChange={(e) => setApprovePassword(e.target.value)}
+                      placeholder="أدخل الرمز السري المخصص للمواطن"
+                    />
+                    <button
+                      type="button"
+                      className="password-eye-btn"
+                      onClick={() => setShowApprovePassword((v) => !v)}
+                      title={showApprovePassword ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                      aria-label={showApprovePassword ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                    >
+                      {showApprovePassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     className="btn btn-gold"
-                    onClick={() => setApprovePassword(generateNumericPasscode())}
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      setShowApprovePassword(true);
+                      setApprovePassword(generateNumericPasscode());
+                    }}
                   >
                     <Sparkles size={14} />
                     توليد رمز
@@ -5492,7 +5982,7 @@ export function AdminDashboard({
               <X size={18} />
             </button>
             <span className="kicker">أمان حسابات المواطنين</span>
-            <h2>تعيين رمز دخول جديد للمواطن</h2>
+            <h2>تعيين وعرض رمز دخول المواطن</h2>
             <p className="muted">
               المواطن: <b>{resetTarget.fullName}</b> (رقم الهاتف:{' '}
               <span dir="ltr" className="tabular-nums">
@@ -5503,19 +5993,34 @@ export function AdminDashboard({
             <form onSubmit={handleResetPassword} className="request-form">
               <label>
                 <span>الرمز السري الجديد (6 أرقام/أحرف على الأقل)</span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    required
-                    type="text"
-                    minLength={6}
-                    value={resetNewPass}
-                    onChange={(e) => setResetNewPass(e.target.value)}
-                    placeholder="أدخل الرمز الجديد للمواطن"
-                  />
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <div className="password-input-wrap">
+                    <input
+                      required
+                      type={showResetPassword ? 'text' : 'password'}
+                      minLength={6}
+                      value={resetNewPass}
+                      onChange={(e) => setResetNewPass(e.target.value)}
+                      placeholder="أدخل الرمز الجديد للمواطن"
+                    />
+                    <button
+                      type="button"
+                      className="password-eye-btn"
+                      onClick={() => setShowResetPassword((v) => !v)}
+                      title={showResetPassword ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                      aria-label={showResetPassword ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                    >
+                      {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     className="btn btn-gold"
-                    onClick={() => setResetNewPass(generateNumericPasscode())}
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      setShowResetPassword(true);
+                      setResetNewPass(generateNumericPasscode());
+                    }}
                   >
                     <Sparkles size={14} />
                     توليد
@@ -5528,9 +6033,165 @@ export function AdminDashboard({
                 disabled={resettingPass}
               >
                 <KeyRound size={16} />
-                {resettingPass ? 'جارٍ التحديث…' : 'حفظ الرمز الجديد للمواطن'}
+                {resettingPass ? 'جارٍ التحديث…' : 'حفظ وعرض الرمز الجديد للمواطن'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Inspect / Set Admin or Super Admin Passcode Modal */}
+      {inspectingAdminCode && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setInspectingAdminCode(null)}
+        >
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setInspectingAdminCode(null)}
+            >
+              <X size={18} />
+            </button>
+            <span className="kicker">
+              {inspectingAdminCode.role === 'super_admin'
+                ? 'بيانات دخول المشرف العام'
+                : 'بيانات دخول المدير'}
+            </span>
+            <h2>{inspectingAdminCode.fullName}</h2>
+            <p className="muted">
+              اليوزر (البريد الإلكتروني):{' '}
+              <b dir="ltr">{inspectingAdminCode.email}</b>
+            </p>
+
+            {sessionAdminPasscodes[inspectingAdminCode.uid] ? (
+              <div className="result-card" style={{ marginTop: 12 }}>
+                <div className="result-head">
+                  <strong>الرمز السري المعتمد</strong>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    style={{ padding: '6px 10px', fontSize: 12 }}
+                    onClick={() => {
+                      const code = sessionAdminPasscodes[inspectingAdminCode.uid];
+                      const text = `بوابة حركة الصادقون - دخول الإدارة\nالصلاحية: ${inspectingAdminCode.role === 'super_admin' ? 'مشرف عام' : 'مدير'}\nالبريد (اليوزر): ${inspectingAdminCode.email}\nالرمز السري: ${code}`;
+                      void navigator.clipboard
+                        .writeText(text)
+                        .then(() =>
+                          onNotice('تم نسخ اليوزر والرمز السري بنجاح.'),
+                        )
+                        .catch(() => undefined);
+                    }}
+                  >
+                    <Copy size={14} />
+                    نسخ اليوزر والرمز
+                  </button>
+                </div>
+                <p className="muted" style={{ marginTop: 8, marginBottom: 0 }}>
+                  الرمز السري:{' '}
+                  <b dir="ltr" className="code-chip tabular-nums">
+                    {sessionAdminPasscodes[inspectingAdminCode.uid]}
+                  </b>
+                </p>
+              </div>
+            ) : (
+              <div className="editor-card" style={{ marginTop: 12 }}>
+                <p className="muted" style={{ margin: 0 }}>
+                  نظام المصادقة يشفر الرموز القديمة ولا يخزنها كنص صريح (كما أن
+                  حساب Google يعمل بدون كلمة مرور حتى تعيينها).
+                </p>
+
+                {inspectingAdminCode.uid === admin?.uid ? (
+                  <form
+                    onSubmit={handleQuickSetOwnAdminCode}
+                    className="request-form"
+                    style={{ marginTop: 10 }}
+                  >
+                    {getCurrentAdminHasPasswordProvider() && (
+                      <label>
+                        <span>الرمز الحالي (إن وُجد)</span>
+                        <input
+                          type={showQuickAdminCode ? 'text' : 'password'}
+                          value={quickAdminCurrentPass}
+                          onChange={(e) => setQuickAdminCurrentPass(e.target.value)}
+                          placeholder="أدخل الرمز الحالي لتأكيد التغيير"
+                        />
+                      </label>
+                    )}
+                    <label>
+                      <span>
+                        تعيين وعرض رمز{' '}
+                        {inspectingAdminCode.role === 'super_admin'
+                          ? 'المشرف العام'
+                          : 'المدير'}{' '}
+                        الجديد
+                      </span>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <div className="password-input-wrap">
+                          <input
+                            required
+                            type={showQuickAdminCode ? 'text' : 'password'}
+                            minLength={6}
+                            maxLength={64}
+                            value={quickAdminCode}
+                            onChange={(e) => setQuickAdminCode(e.target.value)}
+                            placeholder="6 أحرف أو أرقام على الأقل"
+                          />
+                          <button
+                            type="button"
+                            className="password-eye-btn"
+                            onClick={() => setShowQuickAdminCode((v) => !v)}
+                            title={showQuickAdminCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                            aria-label={showQuickAdminCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                          >
+                            {showQuickAdminCode ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          style={{ whiteSpace: 'nowrap' }}
+                          onClick={() => {
+                            setShowQuickAdminCode(true);
+                            setQuickAdminCode(generateNumericPasscode());
+                          }}
+                        >
+                          <Sparkles size={14} />
+                          توليد
+                        </button>
+                      </div>
+                    </label>
+                    {quickAdminCodeError && (
+                      <div className="login-error-box" role="alert">
+                        {quickAdminCodeError}
+                      </div>
+                    )}
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={savingQuickAdminCode}
+                    >
+                      <KeyRound size={15} />
+                      {savingQuickAdminCode
+                        ? 'جارٍ التثبيت…'
+                        : 'تثبيت وعرض الرمز الآن'}
+                    </button>
+                  </form>
+                ) : (
+                  <div className="editor-actions" style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      onClick={() => void handleSendAdminResetEmail(inspectingAdminCode)}
+                    >
+                      <KeyRound size={15} />
+                      إرسال رابط تعيين رمز إلى البريد الإلكتروني
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

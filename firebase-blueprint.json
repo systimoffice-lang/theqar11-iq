@@ -791,6 +791,29 @@
         }
       },
       "required": ["regId", "regCode", "status", "createdAt", "updatedAt"]
+    },
+    "CitizenAuthAlias": {
+      "title": "CitizenAuthAlias",
+      "description": "Zero-PII auth email alias pointer keyed by SHA-256('citizen_alias:' + canonicalPhone) enabling admin password re-issuance without Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authEmail": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 150,
+          "pattern": "^c\\.[a-zA-Z0-9_.]+@citizens\\.theqar9\\.iq$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "authEmail", "updatedAt"]
     }
   },
   "firestore": {
@@ -849,6 +872,10 @@
     "/citizen_registration_trackers/{trackerId}": {
       "schema": { "$ref": "#/entities/CitizenRegistrationTracker" },
       "description": "Zero-PII registration status tracker keyed by SHA-256('citizen_reg:' + canonicalPhone)."
+    },
+    "/citizen_auth_aliases/{aliasId}": {
+      "schema": { "$ref": "#/entities/CitizenAuthAlias" },
+      "description": "Zero-PII auth alias map keyed by SHA-256('citizen_alias:' + canonicalPhone)."
     }
   }
 }

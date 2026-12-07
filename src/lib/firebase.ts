@@ -205,3 +205,24 @@ export async function computeCitizenRegistrationTrackerId(phone: string): Promis
   return `regtrk_${hex.slice(0, 48)}`;
 }
 
+export async function computeCitizenAuthAliasId(phone: string): Promise<string> {
+  const raw = `citizen_alias:${canonicalPhone(phone)}`;
+  const bytes = new TextEncoder().encode(raw);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `calias_${hex.slice(0, 48)}`;
+}
+
+export function buildAnonymizedCitizenAliasEmail(aliasId: string): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const rand = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const hashSegment = aliasId.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 20);
+  return `c.${hashSegment}.${rand}@citizens.theqar9.iq`;
+}
+
+
