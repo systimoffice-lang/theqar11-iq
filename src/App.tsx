@@ -12,13 +12,20 @@ import {
   Home,
   MapPin,
   Menu,
+  Music,
   Newspaper,
+  Pause,
+  Play,
+  RotateCcw,
   Search,
   ShieldCheck,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { auth, testConnection } from './lib/firebase';
+import { usePopChantPlayer } from './lib/popAudioEngine';
 import {
   loadMyCitizenProfile,
   loadMyCitizenRequests,
@@ -195,6 +202,16 @@ export default function App() {
     [settings.logoUrl],
   );
 
+  const [chantPlayerOpen, setChantPlayerOpen] = useState(false);
+
+  const chantPlayer = usePopChantPlayer({
+    chantHasStoredAudio: settings.chantHasStoredAudio,
+    chantAudioUrl: settings.chantAudioUrl,
+    chantAudioMime: settings.chantAudioMime,
+    chantAudioVersion: settings.chantAudioVersion,
+    chantPopMastering: settings.chantPopMastering,
+  });
+
   useEffect(() => {
     if (settings.title) {
       document.title = settings.title;
@@ -208,6 +225,15 @@ export default function App() {
     }
     link.href = safeLogoUrl;
   }, [settings.title, safeLogoUrl]);
+
+  const handleTriggerChant = async () => {
+    setChantPlayerOpen(true);
+    if (chantPlayer.isPlaying) {
+      chantPlayer.pause();
+    } else {
+      await chantPlayer.play();
+    }
+  };
 
   const setPage = (p: PageTab) => {
     setTab(p);
@@ -478,6 +504,22 @@ export default function App() {
                   >
                     استعلام عن طلب
                   </button>
+                  {settings.chantEnabled && (
+                    <button
+                      type="button"
+                      className={`btn chant-hero-btn ${
+                        chantPlayer.isPlaying ? 'chant-hero-btn-playing' : ''
+                      }`}
+                      onClick={() => void handleTriggerChant()}
+                    >
+                      {chantPlayer.isPlaying ? (
+                        <Pause size={17} />
+                      ) : (
+                        <Volume2 size={17} />
+                      )}
+                      <span>{settings.chantButtonLabel || 'ردّد الشعار'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="hero-seal">
@@ -1074,8 +1116,146 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {chantPlayerOpen && (
+        <aside
+          className="chant-player-dock"
+          role="region"
+          aria-label={settings.chantTitle || 'مشغّل الشعار الرسمي'}
+        >
+          <div className="chant-dock-head">
+            <div className="chant-dock-badge">
+              <Music size={15} />
+              <span>
+                {settings.chantPopMastering
+                  ? 'صوت نقي · إيقاع Pop'
+                  : 'صوت رسمي عالي الدقة'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="chant-dock-close"
+              onClick={() => {
+                chantPlayer.stop();
+                setChantPlayerOpen(false);
+              }}
+              aria-label="إغلاق مشغّل الشعار"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="chant-dock-title-row">
+            <div>
+              <strong>{settings.chantTitle || 'شعار حركة الصادقون - مجموعة المركز'}</strong>
+              <small>
+                {settings.chantSubtitle ||
+                  'استمع إلى الشعار الرسمي بدقة عالية وإيقاع Pop واضح ونقي'}
+              </small>
+            </div>
+            <div className="chant-eq-bars" aria-hidden="true">
+              {chantPlayer.bars.map((val, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    height: `${Math.round(val * 100)}%`,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="chant-dock-progress-row">
+            <span className="tabular-nums">{formatAudioTime(chantPlayer.currentTime)}</span>
+            <input
+              type="range"
+              min={0}
+              max={chantPlayer.duration > 0 ? chantPlayer.duration : 100}
+              step={0.1}
+              value={
+                chantPlayer.duration > 0
+                  ? Math.min(chantPlayer.currentTime, chantPlayer.duration)
+                  : 0
+              }
+              onChange={(e) => chantPlayer.seek(Number(e.target.value))}
+              aria-label="التحكم بموضع الصوت"
+            />
+            <span className="tabular-nums">
+              {chantPlayer.duration > 0 ? formatAudioTime(chantPlayer.duration) : '--:--'}
+            </span>
+          </div>
+
+          {chantPlayer.error && (
+            <div className="chant-dock-error" role="alert">
+              {chantPlayer.error}
+            </div>
+          )}
+
+          <div className="chant-dock-controls">
+            <button
+              type="button"
+              className="btn btn-gold chant-play-btn"
+              onClick={() => void chantPlayer.toggle()}
+              disabled={chantPlayer.isLoading}
+            >
+              {chantPlayer.isPlaying ? <Pause size={16} /> : <Play size={16} />}
+              <span>
+                {chantPlayer.isLoading
+                  ? 'جارٍ التجهيز…'
+                  : chantPlayer.isPlaying
+                    ? 'إيقاف مؤقت'
+                    : 'تشغيل الشعار'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="chant-icon-btn"
+              onClick={() => void chantPlayer.replay()}
+              aria-label="إعادة التشغيل"
+              title="إعادة التشغيل"
+            >
+              <RotateCcw size={15} />
+            </button>
+
+            <div className="chant-volume-wrap">
+              <button
+                type="button"
+                className="chant-icon-btn"
+                onClick={() =>
+                  chantPlayer.setVolume(chantPlayer.volume > 0 ? 0 : 0.92)
+                }
+                aria-label="كتم أو تفعيل الصوت"
+              >
+                {chantPlayer.volume === 0 ? (
+                  <VolumeX size={15} />
+                ) : (
+                  <Volume2 size={15} />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.02}
+                value={chantPlayer.volume}
+                onChange={(e) => chantPlayer.setVolume(Number(e.target.value))}
+                aria-label="مستوى الصوت"
+              />
+            </div>
+          </div>
+        </aside>
+      )}
     </div>
   );
+}
+
+function formatAudioTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 function ServiceCard({

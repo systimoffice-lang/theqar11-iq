@@ -157,7 +157,7 @@ service cloud.firestore {
 
     function isValidPortalSetting(data) {
       return data.keys().hasAll(['title', 'subtitle', 'requestPrefix', 'sheetsInquiryEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'logoUrl', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'logoUrl', 'chantEnabled', 'chantButtonLabel', 'chantTitle', 'chantSubtitle', 'chantAudioUrl', 'chantHasStoredAudio', 'chantAudioMime', 'chantChunkCount', 'chantAudioVersion', 'chantPopMastering', 'updatedAt'])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
         && data.subtitle is string && data.subtitle.size() <= 200
         && (!('regionLabel' in data) || (data.regionLabel is string && data.regionLabel.size() <= 120))
@@ -172,6 +172,30 @@ service cloud.firestore {
         && (!('servicesHomeCount' in data) || (data.servicesHomeCount is number && data.servicesHomeCount >= 1 && data.servicesHomeCount <= 24))
         && (!('statsConfig' in data) || (data.statsConfig is map && data.statsConfig.keys().size() <= 20))
         && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 150000))
+        && (!('chantEnabled' in data) || data.chantEnabled is bool)
+        && (!('chantButtonLabel' in data) || (data.chantButtonLabel is string && data.chantButtonLabel.size() <= 80))
+        && (!('chantTitle' in data) || (data.chantTitle is string && data.chantTitle.size() <= 160))
+        && (!('chantSubtitle' in data) || (data.chantSubtitle is string && data.chantSubtitle.size() <= 300))
+        && (!('chantAudioUrl' in data) || (data.chantAudioUrl is string && data.chantAudioUrl.size() <= 1500))
+        && (!('chantHasStoredAudio' in data) || data.chantHasStoredAudio is bool)
+        && (!('chantAudioMime' in data) || (data.chantAudioMime is string && data.chantAudioMime.size() <= 100))
+        && (!('chantChunkCount' in data) || (data.chantChunkCount is number && data.chantChunkCount >= 0 && data.chantChunkCount <= 30))
+        && (!('chantAudioVersion' in data) || (data.chantAudioVersion is number && data.chantAudioVersion >= 0))
+        && (!('chantPopMastering' in data) || data.chantPopMastering is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAudioChunk(data) {
+      return data.keys().hasAll(['id', 'mediaKey', 'index', 'totalChunks', 'mimeType', 'data', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'mediaKey', 'index', 'totalChunks', 'mimeType', 'data', 'version', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.mediaKey == 'chant_audio'
+        && data.index is number && data.index >= 0 && data.index < 30
+        && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 30
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 700000
+        && data.version is number && data.version >= 1
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -511,6 +535,27 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'sourceType', 'spreadsheetId', 'sheetName', 'countMode', 'shortageColumn', 'accent', 'active', 'order', 'updatedAt']);
       allow delete: if isValidId(widgetId) && isAdmin();
+    }
+
+    // Portal Audio Chunks: Publicly readable official chant audio clips managed strictly by admins.
+    match /portal_audio_chunks/{chunkId} {
+      allow get: if isValidId(chunkId);
+      allow list: if existing().mediaKey == 'chant_audio' || isAdmin();
+      allow create: if isValidId(chunkId)
+        && isAdmin()
+        && isValidAudioChunk(incoming())
+        && incoming().id == chunkId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(chunkId)
+        && isAdmin()
+        && isValidAudioChunk(incoming())
+        && incoming().id == existing().id
+        && incoming().mediaKey == existing().mediaKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'totalChunks', 'mimeType', 'data', 'version', 'updatedAt']);
+      allow delete: if isValidId(chunkId) && isAdmin();
     }
   }
 }

@@ -174,6 +174,16 @@ export interface PortalSettingsPublic {
   requestPrefix: string;
   sheetsInquiryEnabled: boolean;
   logoUrl: string;
+  chantEnabled: boolean;
+  chantButtonLabel: string;
+  chantTitle: string;
+  chantSubtitle: string;
+  chantAudioUrl: string;
+  chantHasStoredAudio: boolean;
+  chantAudioMime: string;
+  chantChunkCount: number;
+  chantAudioVersion: number;
+  chantPopMastering: boolean;
   updatedAt?: string;
 }
 

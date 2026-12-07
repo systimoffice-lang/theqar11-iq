@@ -329,6 +329,51 @@
           "maxLength": 150000,
           "description": "Custom portal logo URL or optimized raster image data URI."
         },
+        "chantEnabled": {
+          "type": "boolean",
+          "description": "Whether the visitor chant button is visible on the portal hero."
+        },
+        "chantButtonLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Custom visitor CTA label for playing the portal chant."
+        },
+        "chantTitle": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Display title shown in the chant player."
+        },
+        "chantSubtitle": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Short subtitle shown in the chant player."
+        },
+        "chantAudioUrl": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Optional external HTTPS audio stream/file URL for the chant."
+        },
+        "chantHasStoredAudio": {
+          "type": "boolean",
+          "description": "Indicates an uploaded or recorded audio clip is stored in portal_audio_chunks."
+        },
+        "chantAudioMime": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "MIME type of the stored chant audio clip."
+        },
+        "chantChunkCount": {
+          "type": "number",
+          "description": "Number of chunks for the stored chant audio clip."
+        },
+        "chantAudioVersion": {
+          "type": "number",
+          "description": "Cache-busting version incremented when the chant audio changes."
+        },
+        "chantPopMastering": {
+          "type": "boolean",
+          "description": "Applies crisp Pop EQ & dynamics mastering during playback."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -596,6 +641,48 @@
         }
       },
       "required": ["id", "title", "sourceType", "countMode", "accent", "active", "order", "createdAt", "updatedAt"]
+    },
+    "PortalAudioChunk": {
+      "title": "PortalAudioChunk",
+      "description": "Chunked base64 audio segment for portal chant audio playback.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mediaKey": {
+          "type": "string",
+          "enum": ["chant_audio"]
+        },
+        "index": {
+          "type": "number"
+        },
+        "totalChunks": {
+          "type": "number"
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 700000
+        },
+        "version": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "mediaKey", "index", "totalChunks", "mimeType", "data", "version", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -642,6 +729,10 @@
     "/stat_widgets/{widgetId}": {
       "schema": { "$ref": "#/entities/StatWidget" },
       "description": "Admin-configured dashboard statistics boxes (strictly admin-only)."
+    },
+    "/portal_audio_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/PortalAudioChunk" },
+      "description": "Publicly readable chunked audio segments for portal chant audio managed by admins."
     }
   }
 }

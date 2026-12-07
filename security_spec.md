@@ -10,6 +10,7 @@
 7. **Isolated Read-Only Google Sheets**: Google Sheets is restricted strictly to read-only legacy inquiry queries and never handles authentication or request creation.
 8. **Inquiry Record Hash Isolation**: `/inquiry_records/{recordId}` documents are keyed by SHA-256(`inquiryId + ':' + canonicalPhone`), disallow public listing (`allow list: if isAdmin()`), and only permit admin writes.
 9. **Admin Statistics Widgets Isolation**: `/stat_widgets/{widgetId}` and `portal_settings/integration` (including `statsConfig`) are strictly admin-only (`allow get, list, create, update, delete: if isAdmin()`).
+10. **Portal Chant Audio Chunks Integrity**: `/portal_audio_chunks/{chunkId}` chunks (strictly `mediaKey == 'chant_audio'`, max 30 chunks of <= 700 KB) are readable by visitors for official chant playback and modifiable strictly by active admins (`isAdmin()`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Self-Admin Escalation**: Unprivileged user attempts `setDoc(doc(db, 'admins', uid), { uid, email, role: 'super_admin', active: true })` -> `PERMISSION_DENIED`.

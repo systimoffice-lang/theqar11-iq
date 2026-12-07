@@ -47,6 +47,16 @@ export const DEFAULT_PUBLIC_SETTINGS: PortalSettingsPublic = {
   requestPrefix: 'SQ',
   sheetsInquiryEnabled: true,
   logoUrl: '',
+  chantEnabled: true,
+  chantButtonLabel: 'ردّد الشعار',
+  chantTitle: 'شعار حركة الصادقون - مجموعة المركز',
+  chantSubtitle: 'استمع إلى الشعار الرسمي بدقة عالية وإيقاع Pop واضح ونقي',
+  chantAudioUrl: '',
+  chantHasStoredAudio: false,
+  chantAudioMime: '',
+  chantChunkCount: 0,
+  chantAudioVersion: 1,
+  chantPopMastering: true,
 };
 
 export const DEFAULT_STAT_WIDGETS: StatWidget[] = [

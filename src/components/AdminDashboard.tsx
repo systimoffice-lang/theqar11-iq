@@ -21,24 +21,32 @@ import {
   Link2,
   LogIn,
   LogOut,
+  Mic,
+  Music,
   Newspaper,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   UserCog,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
   adminSignInWithEmail,
   adminSignInWithGoogle,
+  clearChantAudioAdmin,
   createAdminAccountOwner,
   createCitizenAdmin,
   deleteInquiryAdmin,
@@ -61,6 +69,7 @@ import {
   loadIntegrationSettingsAdmin,
   resetCitizenPasswordAdmin,
   sanitizeId,
+  saveChantAudioFileAdmin,
   saveInquiryAdmin,
   saveInquiryRecordAdmin,
   saveNewsAdmin,
@@ -76,6 +85,7 @@ import {
   updateOwnAdminCredentials,
   updateRequestStatusAdmin,
 } from '../lib/portal-firestore';
+import { usePopChantPlayer } from '../lib/popAudioEngine';
 import { canonicalPhone, firebaseConfig } from '../lib/firebase';
 import {
   countStatWidgetRows,
@@ -94,6 +104,7 @@ import {
   NEWS_IMAGE_PRESETS,
   optimizeLogoImageFile,
   resolveNewsImage,
+  sanitizeChantAudioUrl,
   sanitizeLogoUrl,
 } from '../data/portalAssets';
 import {
@@ -135,7 +146,7 @@ type AdminTab =
   | 'sections'
   | 'settings';
 
-type SettingsSubTab = 'general' | 'logo' | 'admin-account';
+type SettingsSubTab = 'general' | 'logo' | 'chant' | 'admin-account';
 
 interface Props {
   admin: AdminProfile | null;
@@ -310,11 +321,23 @@ export function AdminDashboard({
   const [savingSection, setSavingSection] = useState(false);
   const [confirmDeleteSecId, setConfirmDeleteSecId] = useState<string | null>(null);
 
-  // Settings saving, Logo customization & Admin credentials management
+  // Settings saving, Logo customization, Chant audio & Admin credentials management
   const [settingsSubTab, setSettingsSubTab] =
     useState<SettingsSubTab>('general');
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [savingLogo, setSavingLogo] = useState(false);
+
+  const [pendingChantAudio, setPendingChantAudio] = useState<{
+    blob: Blob;
+    mimeType: string;
+    name: string;
+    previewUrl: string;
+  } | null>(null);
+  const [savingChantSettings, setSavingChantSettings] = useState(false);
+  const [isRecordingChant, setIsRecordingChant] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [mediaRecorderRef, setMediaRecorderRef] =
+    useState<MediaRecorder | null>(null);
 
   const [ownAdminName, setOwnAdminName] = useState(admin?.fullName || '');
   const [ownCurrentPass, setOwnCurrentPass] = useState('');
@@ -326,6 +349,34 @@ export function AdminDashboard({
 
   const [savingSettings, setSavingSettings] = useState(false);
   const [seedingDefaults, setSeedingDefaults] = useState(false);
+
+  const adminChantPreview = usePopChantPlayer({
+    chantHasStoredAudio: Boolean(settings?.chantHasStoredAudio),
+    chantAudioUrl: settings?.chantAudioUrl || '',
+    chantAudioMime: settings?.chantAudioMime || '',
+    chantAudioVersion: settings?.chantAudioVersion || 1,
+    chantPopMastering:
+      typeof settings?.chantPopMastering === 'boolean'
+        ? settings.chantPopMastering
+        : true,
+    overrideSourceUrl: pendingChantAudio?.previewUrl,
+  });
+
+  useEffect(() => {
+    if (!isRecordingChant) return;
+    const timer = window.setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecordingChant]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingChantAudio?.previewUrl) {
+        URL.revokeObjectURL(pendingChantAudio.previewUrl);
+      }
+    };
+  }, [pendingChantAudio]);
   const [newAdmin, setNewAdmin] = useState({
     fullName: '',
     email: '',
@@ -1615,6 +1666,192 @@ export function AdminDashboard({
       onNotice('تعذر حفظ صورة الموقع. تأكد من صحة رابط أو حجم الصورة.');
     } finally {
       setSavingLogo(false);
+    }
+  };
+
+  const handleSelectChantAudioFile = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('audio/')) {
+      onNotice('يرجى اختيار ملف صوتي صالح (MP3, WAV, M4A, OGG, WEBM).');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      onNotice('حجم الملف الصوتي يجب أن لا يتجاوز 8 ميغابايت.');
+      return;
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setPendingChantAudio((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return {
+        blob: file,
+        mimeType: file.type || 'audio/mpeg',
+        name: file.name,
+        previewUrl,
+      };
+    });
+    if (settings) {
+      setSettings({ ...settings, chantAudioUrl: '' });
+    }
+    onNotice(`تم تجهيز المقطع الصوتي (${file.name}). يمكنك معاينته أو حفظه لتفعيله للزوار.`);
+  };
+
+  const handleToggleMicRecording = async () => {
+    if (isRecordingChant && mediaRecorderRef) {
+      mediaRecorderRef.stop();
+      setIsRecordingChant(false);
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      onNotice('المتصفح الحالي لا يدعم التسجيل المباشر من المايكروفون.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size > 8 * 1024 * 1024) {
+          onNotice('مدة التسجيل كبيرة جداً (تجاوزت 8 ميغابايت). يرجى تسجيل مقطع أقصر.');
+          return;
+        }
+        const previewUrl = URL.createObjectURL(blob);
+        setPendingChantAudio((prev) => {
+          if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+          return {
+            blob,
+            mimeType,
+            name: 'تسجيل صوتي مباشر للشعار',
+            previewUrl,
+          };
+        });
+        if (settings) {
+          setSettings({ ...settings, chantAudioUrl: '' });
+        }
+        onNotice('تم إيقاف التسجيل وتجهيز صوت الشعار للمعاينة والحفظ.');
+      };
+
+      setRecordingSeconds(0);
+      setMediaRecorderRef(recorder);
+      recorder.start();
+      setIsRecordingChant(true);
+    } catch {
+      onNotice('يرجى السماح بالوصول للمايكروفون لتسجيل صوت الشعار.');
+    }
+  };
+
+  const handleSaveChantSettings = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!settings || savingChantSettings) return;
+    setSavingChantSettings(true);
+    try {
+      let nextSettings: PortalSettingsIntegration = {
+        ...settings,
+        chantButtonLabel:
+          settings.chantButtonLabel.trim() ||
+          DEFAULT_PUBLIC_SETTINGS.chantButtonLabel,
+        chantTitle:
+          settings.chantTitle.trim() || DEFAULT_PUBLIC_SETTINGS.chantTitle,
+        chantSubtitle:
+          settings.chantSubtitle.trim() || DEFAULT_PUBLIC_SETTINGS.chantSubtitle,
+        chantAudioUrl: sanitizeChantAudioUrl(settings.chantAudioUrl),
+      };
+
+      if (pendingChantAudio) {
+        const uploaded = await saveChantAudioFileAdmin(
+          pendingChantAudio.blob,
+          pendingChantAudio.mimeType,
+          nextSettings.chantAudioVersion || 1,
+        );
+        nextSettings = {
+          ...nextSettings,
+          chantHasStoredAudio: true,
+          chantAudioMime: uploaded.mimeType,
+          chantChunkCount: uploaded.chunkCount,
+          chantAudioVersion: uploaded.version,
+          chantAudioUrl: '',
+        };
+      } else if (nextSettings.chantAudioUrl && nextSettings.chantHasStoredAudio) {
+        await clearChantAudioAdmin();
+        nextSettings = {
+          ...nextSettings,
+          chantHasStoredAudio: false,
+          chantAudioMime: '',
+          chantChunkCount: 0,
+          chantAudioVersion: (nextSettings.chantAudioVersion || 1) + 1,
+        };
+      }
+
+      await savePortalSettingsAdmin(nextSettings);
+      setSettings(nextSettings);
+      if (pendingChantAudio?.previewUrl) {
+        URL.revokeObjectURL(pendingChantAudio.previewUrl);
+      }
+      setPendingChantAudio(null);
+      adminChantPreview.stop();
+      await onPortalDataChanged();
+      onNotice('تم حفظ وتفعيل خاصية عرض الشعار والصوت للزوار بنجاح.');
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'AUDIO_TOO_LARGE') {
+        onNotice('حجم المقطع الصوتي يتجاوز الحد المسموح (8 ميغابايت).');
+      } else {
+        onNotice('تعذر حفظ المقطع الصوتي أو إعدادات الشعار. يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setSavingChantSettings(false);
+    }
+  };
+
+  const handleClearChantAudio = async () => {
+    if (!settings || savingChantSettings) return;
+    setSavingChantSettings(true);
+    try {
+      adminChantPreview.stop();
+      if (pendingChantAudio?.previewUrl) {
+        URL.revokeObjectURL(pendingChantAudio.previewUrl);
+      }
+      setPendingChantAudio(null);
+      if (settings.chantHasStoredAudio) {
+        await clearChantAudioAdmin();
+      }
+      const nextSettings: PortalSettingsIntegration = {
+        ...settings,
+        chantAudioUrl: '',
+        chantHasStoredAudio: false,
+        chantAudioMime: '',
+        chantChunkCount: 0,
+        chantAudioVersion: (settings.chantAudioVersion || 1) + 1,
+      };
+      await savePortalSettingsAdmin(nextSettings);
+      setSettings(nextSettings);
+      await onPortalDataChanged();
+      onNotice('تم حذف المقطع المخصص واستعادة الإيقاع الرسمي الجاهز (Pop).');
+    } catch {
+      onNotice('تعذر حذف المقطع الصوتي حالياً.');
+    } finally {
+      setSavingChantSettings(false);
     }
   };
 
@@ -3778,6 +4015,18 @@ export function AdminDashboard({
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={settingsSubTab === 'chant'}
+                  className={`settings-subtab-btn ${
+                    settingsSubTab === 'chant' ? 'active' : ''
+                  }`}
+                  onClick={() => setSettingsSubTab('chant')}
+                >
+                  <Volume2 size={16} />
+                  <span>عرض الشعار والصوت</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={settingsSubTab === 'admin-account'}
                   className={`settings-subtab-btn ${
                     settingsSubTab === 'admin-account' ? 'active' : ''
@@ -4091,6 +4340,231 @@ export function AdminDashboard({
                     )}
                   </div>
                 </div>
+              )}
+
+              {settingsSubTab === 'chant' && settings && (
+                <form className="editor-card" onSubmit={handleSaveChantSettings}>
+                  <h3>
+                    <Music size={17} /> إدارة عرض الشعار والمقطع الصوتي (إيقاع Pop نقي)
+                  </h3>
+                  <p className="muted" style={{ margin: 0 }}>
+                    عند تفعيل هذه الخاصية يظهر للزوار زر <b>«{settings.chantButtonLabel || 'ردّد الشعار'}»</b> في واجهة الموقع، وبمجرد الضغط عليه يعمل الصوت بدقة عالية ونقاوة عبر معالج التحسين الإيقاعي (Pop Mastering).
+                  </p>
+
+                  <label className="checkline" style={{ marginTop: 4 }}>
+                    <input
+                      type="checkbox"
+                      checked={settings.chantEnabled}
+                      onChange={(e) =>
+                        setSettings({ ...settings, chantEnabled: e.target.checked })
+                      }
+                    />
+                    <span>إظهار زر «ردّد الشعار» للزوار في الواجهة الرئيسية للبوابة</span>
+                  </label>
+
+                  <label className="checkline">
+                    <input
+                      type="checkbox"
+                      checked={settings.chantPopMastering}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          chantPopMastering: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>
+                      تفعيل معالج الصوت الاحترافي بنمط Pop الإيقاعي (نقاوة ووضوح عالي وتوازن ديناميكي)
+                    </span>
+                  </label>
+
+                  <div className="form-grid-2">
+                    <label className="field-label">
+                      <span>اسم الزر الظاهر للزائر</span>
+                      <input
+                        required
+                        maxLength={80}
+                        value={settings.chantButtonLabel}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            chantButtonLabel: e.target.value,
+                          })
+                        }
+                        placeholder="ردّد الشعار"
+                      />
+                    </label>
+                    <label className="field-label">
+                      <span>عنوان الشعار في مشغّل الصوت</span>
+                      <input
+                        required
+                        maxLength={160}
+                        value={settings.chantTitle}
+                        onChange={(e) =>
+                          setSettings({ ...settings, chantTitle: e.target.value })
+                        }
+                        placeholder="شعار حركة الصادقون - مجموعة المركز"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="field-label">
+                    <span>وصف مختصر أسفل مشغّل الصوت</span>
+                    <input
+                      maxLength={300}
+                      value={settings.chantSubtitle}
+                      onChange={(e) =>
+                        setSettings({ ...settings, chantSubtitle: e.target.value })
+                      }
+                      placeholder="استمع إلى الشعار الرسمي بدقة عالية وإيقاع Pop واضح ونقي"
+                    />
+                  </label>
+
+                  <div className="chant-admin-sources">
+                    <div className="chant-source-card">
+                      <strong>1. رفع ملف صوتي من الجهاز</strong>
+                      <small className="muted">
+                        يدعم MP3, WAV, M4A, OGG, WEBM بحد أقصى 8 ميغابايت.
+                      </small>
+                      <label className="logo-upload-dropzone" style={{ marginTop: 8 }}>
+                        <Upload size={17} />
+                        <span>
+                          {pendingChantAudio
+                            ? `تم تجهيز: ${pendingChantAudio.name}`
+                            : settings.chantHasStoredAudio
+                              ? 'استبدال المقطع المحفوظ بملف جديد'
+                              : 'اضغط لاختيار ملف صوتي للشعار'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            handleSelectChantAudioFile(f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="chant-source-card">
+                      <strong>2. تسجيل صوت الشعار بالمايكروفون</strong>
+                      <small className="muted">
+                        سجّل الصوت مباشرة بجودة نقية مع تقليل الضوضاء.
+                      </small>
+                      <button
+                        type="button"
+                        className={`btn ${
+                          isRecordingChant ? 'btn-primary' : 'btn-outline-dark'
+                        }`}
+                        style={{ marginTop: 8, width: '100%' }}
+                        onClick={() => void handleToggleMicRecording()}
+                      >
+                        {isRecordingChant ? (
+                          <>
+                            <Square size={15} />
+                            إيقاف التسجيل ({recordingSeconds} ث)
+                          </>
+                        ) : (
+                          <>
+                            <Mic size={16} />
+                            بدء التسجيل الصوتي المباشر
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="field-label">
+                    <span>3. أو رابط ملف صوتي مباشر HTTPS (اختياري)</span>
+                    <input
+                      dir="ltr"
+                      value={settings.chantAudioUrl}
+                      onChange={(e) => {
+                        if (pendingChantAudio?.previewUrl) {
+                          URL.revokeObjectURL(pendingChantAudio.previewUrl);
+                          setPendingChantAudio(null);
+                        }
+                        setSettings({ ...settings, chantAudioUrl: e.target.value });
+                      }}
+                      placeholder="https://example.com/chant.mp3"
+                    />
+                    <small className="muted">
+                      عند ترك جميع المصادر فارغة، يعمل الإيقاع الرسمي المدمج بنمط Pop الصافي تلقائياً.
+                    </small>
+                  </label>
+
+                  <div className="chant-preview-box">
+                    <div className="chant-preview-info">
+                      <strong>
+                        المصدر النشط حالياً:{' '}
+                        {pendingChantAudio
+                          ? `مقطع جاهز للحفظ (${pendingChantAudio.name})`
+                          : settings.chantAudioUrl
+                            ? 'رابط صوتي خارجي مباشر'
+                            : settings.chantHasStoredAudio
+                              ? 'مقطع صوتي محفوظ داخل النظام'
+                              : 'الإيقاع الرسمي المدمج (Pop Rhythm 116 BPM)'}
+                      </strong>
+                      <div className="chant-eq-bars chant-eq-bars-sm" aria-hidden="true">
+                        {adminChantPreview.bars.map((val, idx) => (
+                          <span
+                            key={idx}
+                            style={{
+                              height: `${Math.round(val * 100)}%`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="editor-actions" style={{ marginTop: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline-dark"
+                        onClick={() => void adminChantPreview.toggle()}
+                      >
+                        {adminChantPreview.isPlaying ? (
+                          <>
+                            <Pause size={15} />
+                            إيقاف المعاينة
+                          </>
+                        ) : (
+                          <>
+                            <Play size={15} />
+                            تجربة الصوت الآن
+                          </>
+                        )}
+                      </button>
+                      {(pendingChantAudio ||
+                        settings.chantHasStoredAudio ||
+                        settings.chantAudioUrl) && (
+                        <button
+                          type="button"
+                          className="btn btn-light"
+                          disabled={savingChantSettings}
+                          onClick={() => void handleClearChantAudio()}
+                        >
+                          <RotateCcw size={15} />
+                          استعادة الإيقاع الرسمي الجاهز
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="editor-actions">
+                    <button
+                      type="submit"
+                      className="btn btn-gold"
+                      disabled={savingChantSettings || isRecordingChant}
+                    >
+                      <CheckCircle2 size={16} />
+                      {savingChantSettings
+                        ? 'جارٍ رفع وحفظ إعدادات الشعار…'
+                        : 'حفظ وتفعيل عرض الشعار والصوت'}
+                    </button>
+                  </div>
+                </form>
               )}
 
               {settingsSubTab === 'admin-account' && (

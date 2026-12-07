@@ -2238,6 +2238,241 @@ th {
   background: #f2e8ce;
 }
 
+/* Chant Hero Button & Royal Pop Audio Player */
+.chant-hero-btn {
+  background: linear-gradient(135deg, rgba(11, 86, 65, 0.92) 0%, rgba(5, 45, 37, 0.96) 100%);
+  color: #f6df98;
+  border: 1.5px solid #d4b054;
+  box-shadow: 0 10px 24px rgba(3, 30, 24, 0.35);
+}
+
+.chant-hero-btn:hover {
+  background: linear-gradient(135deg, #106d53 0%, #073e33 100%);
+  border-color: #eed17c;
+  color: #fff3ca;
+}
+
+.chant-hero-btn-playing {
+  background: linear-gradient(135deg, #d7b151 0%, #b5892b 100%);
+  color: #04241e;
+  border-color: #f9e8af;
+  box-shadow: 0 0 0 3px rgba(229, 198, 111, 0.25);
+}
+
+.chant-admin-sources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.chant-source-card {
+  background: #fffdf8;
+  border: 1px solid #e1d6ba;
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.chant-source-card strong {
+  font-size: 13px;
+  color: #073a2f;
+}
+
+.chant-preview-box {
+  background: linear-gradient(135deg, #062f26 0%, #0b4a3b 100%);
+  border: 1px solid #c8a44d;
+  border-radius: 13px;
+  padding: 15px 18px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.chant-preview-info {
+  display: grid;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.chant-preview-info strong {
+  font-size: 13px;
+  color: #f5de98;
+}
+
+.chant-preview-box .btn-outline-dark {
+  color: #f5de98;
+  border-color: rgba(229, 198, 111, 0.55);
+}
+
+.chant-preview-box .btn-outline-dark:hover {
+  background: rgba(229, 198, 111, 0.14);
+}
+
+.chant-eq-bars {
+  height: 30px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 4px 6px;
+  background: rgba(2, 23, 19, 0.55);
+  border: 1px solid rgba(229, 198, 111, 0.24);
+  border-radius: 8px;
+}
+
+.chant-eq-bars-sm {
+  height: 24px;
+  max-width: 240px;
+}
+
+.chant-eq-bars span {
+  width: 4px;
+  min-height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #fae8a8 0%, #c89d3b 100%);
+  transition: height 0.08s linear;
+}
+
+.chant-player-dock {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 65;
+  width: min(390px, calc(100vw - 28px));
+  background: linear-gradient(145deg, rgba(4, 34, 29, 0.96) 0%, rgba(9, 59, 47, 0.96) 100%);
+  backdrop-filter: blur(14px);
+  color: #fff;
+  border: 1.5px solid #cca84f;
+  border-radius: 15px;
+  padding: 14px 16px;
+  box-shadow: 0 22px 52px rgba(2, 20, 17, 0.45);
+  display: grid;
+  gap: 11px;
+}
+
+.chant-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chant-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(229, 198, 111, 0.15);
+  border: 1px solid rgba(229, 198, 111, 0.35);
+  color: #f3da91;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.chant-dock-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e6eee9;
+  display: grid;
+  place-items: center;
+}
+
+.chant-dock-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.chant-dock-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chant-dock-title-row strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 900;
+  color: #fff;
+}
+
+.chant-dock-title-row small {
+  display: block;
+  font-size: 11.5px;
+  color: #b7d2c6;
+  margin-top: 2px;
+  line-height: 1.45;
+}
+
+.chant-dock-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #e5c66f;
+}
+
+.chant-dock-progress-row input[type='range'],
+.chant-volume-wrap input[type='range'] {
+  flex: 1;
+  accent-color: #dfb956;
+  height: 4px;
+  cursor: pointer;
+}
+
+.chant-dock-error {
+  background: rgba(185, 28, 28, 0.25);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: #fecaca;
+}
+
+.chant-dock-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chant-play-btn {
+  padding: 9px 14px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.chant-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(229, 198, 111, 0.3);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f3da91;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.chant-icon-btn:hover {
+  background: rgba(229, 198, 111, 0.18);
+}
+
+.chant-volume-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 90px;
+}
+
 @media print {
   .topline,
   .header,
@@ -2246,6 +2481,7 @@ th {
   .inquiry-selector-grid,
   .inquiry-phone-card,
   .footer,
+  .chant-player-dock,
   .no-print {
     display: none !important;
   }
@@ -2364,8 +2600,15 @@ th {
   .result-details,
   .stats-grid,
   .stats-toggles-grid,
-  .logo-preview-stage {
+  .logo-preview-stage,
+  .chant-admin-sources {
     grid-template-columns: 1fr;
+  }
+  .chant-player-dock {
+    right: 14px;
+    left: 14px;
+    bottom: 14px;
+    width: auto;
   }
   .cta-inner {
     align-items: flex-start;

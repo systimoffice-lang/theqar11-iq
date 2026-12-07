@@ -57,7 +57,7 @@ import {
   DEFAULT_STAT_WIDGETS,
   DEFAULT_STATS_CONFIG,
 } from '../data/defaultPortalData';
-import { sanitizeLogoUrl } from '../data/portalAssets';
+import { sanitizeChantAudioUrl, sanitizeLogoUrl } from '../data/portalAssets';
 import {
   extractSpreadsheetId,
   isMeaningfulShortage,
@@ -419,6 +419,31 @@ export async function loadPublicSettings(): Promise<PortalSettingsPublic> {
           ? d.sheetsInquiryEnabled
           : DEFAULT_PUBLIC_SETTINGS.sheetsInquiryEnabled,
       logoUrl: sanitizeLogoUrl(d.logoUrl || DEFAULT_PUBLIC_SETTINGS.logoUrl),
+      chantEnabled:
+        typeof d.chantEnabled === 'boolean'
+          ? d.chantEnabled
+          : DEFAULT_PUBLIC_SETTINGS.chantEnabled,
+      chantButtonLabel:
+        String(d.chantButtonLabel || '').trim() ||
+        DEFAULT_PUBLIC_SETTINGS.chantButtonLabel,
+      chantTitle:
+        String(d.chantTitle || '').trim() || DEFAULT_PUBLIC_SETTINGS.chantTitle,
+      chantSubtitle:
+        String(d.chantSubtitle || '').trim() ||
+        DEFAULT_PUBLIC_SETTINGS.chantSubtitle,
+      chantAudioUrl: sanitizeChantAudioUrl(d.chantAudioUrl || ''),
+      chantHasStoredAudio: Boolean(d.chantHasStoredAudio),
+      chantAudioMime: String(d.chantAudioMime || ''),
+      chantChunkCount: Number.isFinite(Number(d.chantChunkCount))
+        ? Math.max(0, Math.min(30, Math.round(Number(d.chantChunkCount))))
+        : 0,
+      chantAudioVersion: Number.isFinite(Number(d.chantAudioVersion))
+        ? Math.max(1, Math.round(Number(d.chantAudioVersion)))
+        : 1,
+      chantPopMastering:
+        typeof d.chantPopMastering === 'boolean'
+          ? d.chantPopMastering
+          : DEFAULT_PUBLIC_SETTINGS.chantPopMastering,
       updatedAt: toIsoString(d.updatedAt),
     };
   } catch (error) {
@@ -1652,6 +1677,30 @@ export async function savePortalSettingsAdmin(
     requestPrefix: cleanPrefix,
     sheetsInquiryEnabled: Boolean(settings.sheetsInquiryEnabled),
     logoUrl: sanitizeLogoUrl(settings.logoUrl || ''),
+    chantEnabled:
+      typeof settings.chantEnabled === 'boolean' ? settings.chantEnabled : true,
+    chantButtonLabel:
+      (settings.chantButtonLabel || '').trim().slice(0, 80) ||
+      DEFAULT_PUBLIC_SETTINGS.chantButtonLabel,
+    chantTitle:
+      (settings.chantTitle || '').trim().slice(0, 160) ||
+      DEFAULT_PUBLIC_SETTINGS.chantTitle,
+    chantSubtitle:
+      (settings.chantSubtitle || '').trim().slice(0, 300) ||
+      DEFAULT_PUBLIC_SETTINGS.chantSubtitle,
+    chantAudioUrl: sanitizeChantAudioUrl(settings.chantAudioUrl || ''),
+    chantHasStoredAudio: Boolean(settings.chantHasStoredAudio),
+    chantAudioMime: String(settings.chantAudioMime || '').trim().slice(0, 100),
+    chantChunkCount: Number.isFinite(Number(settings.chantChunkCount))
+      ? Math.max(0, Math.min(30, Math.round(Number(settings.chantChunkCount))))
+      : 0,
+    chantAudioVersion: Number.isFinite(Number(settings.chantAudioVersion))
+      ? Math.max(1, Math.round(Number(settings.chantAudioVersion)))
+      : 1,
+    chantPopMastering:
+      typeof settings.chantPopMastering === 'boolean'
+        ? settings.chantPopMastering
+        : true,
   };
 
   batch.set(doc(db, 'portal_settings', 'public'), {
@@ -2211,5 +2260,190 @@ export async function deleteInquiryRecordAdmin(id: string): Promise<void> {
     await deleteDoc(doc(db, 'inquiry_records', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `inquiry_records/${id}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Portal Chant Audio Chunk Storage (High-clarity stored audio up to 8 MB)
+// ---------------------------------------------------------------------------
+
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const AUDIO_CHUNK_CHAR_LIMIT = 600000;
+
+let cachedChantAudio: { version: number; url: string } | null = null;
+
+function readBlobAsBase64(blob: Blob): Promise<{ base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('INVALID_AUDIO_DATA'));
+        return;
+      }
+      const header = result.slice(0, commaIdx);
+      const mimeMatch = header.match(/^data:([^;]+);base64$/i);
+      const base64 = result.slice(commaIdx + 1);
+      resolve({
+        base64,
+        mimeType: mimeMatch?.[1] || blob.type || 'audio/mpeg',
+      });
+    };
+    reader.onerror = () => reject(new Error('AUDIO_READ_FAILED'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function saveChantAudioFileAdmin(
+  blobOrFile: Blob,
+  preferredMime?: string,
+  previousVersion = 1,
+): Promise<{ mimeType: string; chunkCount: number; version: number }> {
+  if (blobOrFile.size <= 0) {
+    throw new Error('EMPTY_AUDIO_FILE');
+  }
+  if (blobOrFile.size > MAX_AUDIO_BYTES) {
+    throw new Error('AUDIO_TOO_LARGE');
+  }
+
+  const { base64, mimeType: detectedMime } = await readBlobAsBase64(blobOrFile);
+  const mimeType = (preferredMime || detectedMime || 'audio/mpeg').trim().slice(0, 100);
+  const chunks: string[] = [];
+  for (let i = 0; i < base64.length; i += AUDIO_CHUNK_CHAR_LIMIT) {
+    chunks.push(base64.slice(i, i + AUDIO_CHUNK_CHAR_LIMIT));
+  }
+  if (chunks.length === 0 || chunks.length > 30) {
+    throw new Error('AUDIO_TOO_LARGE');
+  }
+
+  const version = Math.max(1, Math.round(previousVersion || 1) + 1);
+  const path = 'portal_audio_chunks';
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, path), where('mediaKey', '==', 'chant_audio'), limit(30)),
+    );
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+    // Write in batches of 5 chunks to stay comfortably below Firestore 10 MiB payload cap
+    for (let start = 0; start < chunks.length; start += 5) {
+      const batch = writeBatch(db);
+      const slice = chunks.slice(start, start + 5);
+      slice.forEach((chunkData, offset) => {
+        const index = start + offset;
+        const chunkId = `chant_${index}`;
+        const ref = doc(db, path, chunkId);
+        if (existingIds.has(chunkId)) {
+          batch.update(ref, {
+            index,
+            totalChunks: chunks.length,
+            mimeType,
+            data: chunkData,
+            version,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(ref, {
+            id: chunkId,
+            mediaKey: 'chant_audio',
+            index,
+            totalChunks: chunks.length,
+            mimeType,
+            data: chunkData,
+            version,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+    }
+
+    // Remove any leftover chunks from an earlier longer recording
+    const targetIds = new Set(chunks.map((_, idx) => `chant_${idx}`));
+    const staleDocs = existingSnap.docs.filter((d) => !targetIds.has(d.id));
+    if (staleDocs.length > 0) {
+      const delBatch = writeBatch(db);
+      staleDocs.forEach((d) => delBatch.delete(d.ref));
+      await delBatch.commit();
+    }
+
+    if (cachedChantAudio?.url) {
+      URL.revokeObjectURL(cachedChantAudio.url);
+      cachedChantAudio = null;
+    }
+
+    return {
+      mimeType,
+      chunkCount: chunks.length,
+      version,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearChantAudioAdmin(): Promise<void> {
+  const path = 'portal_audio_chunks';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('mediaKey', '==', 'chant_audio'), limit(30)),
+    );
+    if (!snap.empty) {
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+    if (cachedChantAudio?.url) {
+      URL.revokeObjectURL(cachedChantAudio.url);
+      cachedChantAudio = null;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function loadPublicChantAudioBlobUrl(
+  expectedVersion: number,
+  fallbackMime = 'audio/mpeg',
+): Promise<string> {
+  if (cachedChantAudio && cachedChantAudio.version === expectedVersion) {
+    return cachedChantAudio.url;
+  }
+
+  const path = 'portal_audio_chunks';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('mediaKey', '==', 'chant_audio'), limit(30)),
+    );
+    if (snap.empty) {
+      throw new Error('CHANT_AUDIO_NOT_FOUND');
+    }
+
+    const sorted = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0));
+
+    const mimeType = String(sorted[0]?.mimeType || fallbackMime || 'audio/mpeg');
+    const fullBase64 = sorted.map((item) => String(item.data || '')).join('');
+    if (!fullBase64) {
+      throw new Error('CHANT_AUDIO_EMPTY');
+    }
+
+    const binaryStr = atob(fullBase64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i += 1) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+
+    const blob = new Blob([bytes], { type: mimeType });
+    const objectUrl = URL.createObjectURL(blob);
+    if (cachedChantAudio?.url) {
+      URL.revokeObjectURL(cachedChantAudio.url);
+    }
+    cachedChantAudio = { version: expectedVersion, url: objectUrl };
+    return objectUrl;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

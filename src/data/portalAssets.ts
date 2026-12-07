@@ -74,6 +74,20 @@ export function sanitizeLogoUrl(raw?: string | null): string {
   return '';
 }
 
+export function sanitizeChantAudioUrl(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (value.length > 1500) return '';
+  if (
+    /^https?:\/\//i.test(value) ||
+    value.startsWith('/assets/') ||
+    value.startsWith('./')
+  ) {
+    return value;
+  }
+  return '';
+}
+
 export async function optimizeLogoImageFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('INVALID_IMAGE_FILE');
