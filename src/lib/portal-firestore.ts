@@ -35,6 +35,7 @@ import {
   auth,
   canonicalPhone,
   citizenPhoneToEmail,
+  computeCitizenRegistrationTrackerId,
   computeInquiryRecordId,
   computeTrackerId,
   db,
@@ -65,6 +66,9 @@ import {
 import type {
   AdminProfile,
   CitizenProfile,
+  CitizenRegistrationRequest,
+  CitizenRegistrationStatus,
+  CitizenRegistrationTrackerResult,
   CitizenSheetLookupResult,
   DashboardStatsConfig,
   InquiryRecord,
@@ -1415,6 +1419,311 @@ export async function resetCitizenPasswordAdmin(
       throw new Error('ADMIN_UNAUTHORIZED');
     }
     throw new Error('FUNCTIONS_REQUIRED_FOR_PASSWORD_RESET');
+  }
+}
+
+export async function deleteCitizenAdmin(uid: string): Promise<void> {
+  try {
+    const fn = httpsCallable<{ uid: string }, { ok: boolean }>(
+      functions,
+      'deleteCitizenAccount',
+    );
+    await fn({ uid });
+  } catch {
+    // Cloud Function optional; delete Firestore citizen record directly below
+  }
+
+  try {
+    await deleteDoc(doc(db, 'citizens', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `citizens/${uid}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Citizen Self-Registration Requests & Status Tracker
+// ---------------------------------------------------------------------------
+
+function generateRegistrationCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i++) {
+    suffix += chars[bytes[i] % chars.length];
+  }
+  return `REG-${suffix}`;
+}
+
+export async function submitCitizenRegistrationRequest(input: {
+  fullName: string;
+  motherName?: string;
+  phone: string;
+  address?: string;
+  occupation?: string;
+  education?: string;
+  notes?: string;
+}): Promise<{
+  alreadyExists: boolean;
+  tracker: CitizenRegistrationTrackerResult;
+}> {
+  if (!isValidPhone(input.phone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  const cleanName = input.fullName.trim().slice(0, 150);
+  if (cleanName.length < 2) {
+    throw new Error('INVALID_CITIZEN_DATA');
+  }
+  const normalizedPhone = formatDisplayPhone(input.phone)
+    .replace(/[^0-9+]/g, '')
+    .slice(0, 24);
+  if (!isValidPhone(normalizedPhone)) {
+    throw new Error('INVALID_PHONE');
+  }
+
+  const trackerId = await computeCitizenRegistrationTrackerId(normalizedPhone);
+  const trackerRef = doc(db, 'citizen_registration_trackers', trackerId);
+
+  try {
+    const existingTracker = await getDoc(trackerRef);
+    if (existingTracker.exists()) {
+      const d = existingTracker.data();
+      const statusVal = String(d.status || 'قيد المراجعة');
+      const status: CitizenRegistrationStatus =
+        statusVal === 'تم التسجيل' || statusVal === 'مرفوض'
+          ? statusVal
+          : 'قيد المراجعة';
+      return {
+        alreadyExists: true,
+        tracker: {
+          regId: String(d.regId || ''),
+          regCode: String(d.regCode || ''),
+          status,
+          adminNotes: String(d.adminNotes || ''),
+          createdAt: toIsoString(d.createdAt),
+          updatedAt: toIsoString(d.updatedAt),
+        },
+      };
+    }
+  } catch {
+    // Proceed cleanly
+  }
+
+  const regId = sanitizeId(
+    `reg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    'reg',
+  );
+  const regCode = generateRegistrationCode();
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'citizen_registrations', regId), {
+    id: regId,
+    regCode,
+    fullName: cleanName,
+    motherName: (input.motherName || '').trim().slice(0, 150),
+    phone: normalizedPhone,
+    address: (input.address || '').trim().slice(0, 300),
+    occupation: (input.occupation || '').trim().slice(0, 120),
+    education: (input.education || '').trim().slice(0, 120),
+    notes: (input.notes || '').trim().slice(0, 1000),
+    status: 'قيد المراجعة' as const,
+    adminNotes: '',
+    citizenUid: null,
+    trackerId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(trackerRef, {
+    regId,
+    regCode,
+    status: 'قيد المراجعة' as const,
+    adminNotes: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `citizen_registrations/${regId}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    alreadyExists: false,
+    tracker: {
+      regId,
+      regCode,
+      status: 'قيد المراجعة',
+      adminNotes: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  };
+}
+
+export async function lookupCitizenRegistrationStatus(
+  phone: string,
+): Promise<CitizenRegistrationTrackerResult | null> {
+  if (!isValidPhone(phone)) {
+    throw new Error('INVALID_PHONE');
+  }
+  const trackerId = await computeCitizenRegistrationTrackerId(phone);
+  const path = `citizen_registration_trackers/${trackerId}`;
+  try {
+    const snap = await getDoc(doc(db, 'citizen_registration_trackers', trackerId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const statusVal = String(d.status || 'قيد المراجعة');
+    const status: CitizenRegistrationStatus =
+      statusVal === 'تم التسجيل' || statusVal === 'مرفوض'
+        ? statusVal
+        : 'قيد المراجعة';
+    return {
+      regId: String(d.regId || ''),
+      regCode: String(d.regCode || ''),
+      status,
+      adminNotes: String(d.adminNotes || ''),
+      createdAt: toIsoString(d.createdAt),
+      updatedAt: toIsoString(d.updatedAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function listCitizenRegistrationsAdmin(): Promise<
+  CitizenRegistrationRequest[]
+> {
+  const path = 'citizen_registrations';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'desc'),
+      limit(200),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const statusVal = String(data.status || 'قيد المراجعة');
+      const status: CitizenRegistrationStatus =
+        statusVal === 'تم التسجيل' || statusVal === 'مرفوض'
+          ? statusVal
+          : 'قيد المراجعة';
+      return {
+        id: d.id,
+        regCode: String(data.regCode || ''),
+        fullName: String(data.fullName || ''),
+        motherName: String(data.motherName || ''),
+        phone: String(data.phone || ''),
+        address: String(data.address || ''),
+        occupation: String(data.occupation || ''),
+        education: String(data.education || ''),
+        notes: String(data.notes || ''),
+        status,
+        adminNotes: String(data.adminNotes || ''),
+        citizenUid: data.citizenUid ? String(data.citizenUid) : null,
+        trackerId: String(data.trackerId || ''),
+        createdAt: toIsoString(data.createdAt),
+        updatedAt: toIsoString(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function approveCitizenRegistrationAdmin(
+  reg: CitizenRegistrationRequest,
+  password: string,
+  adminNotes = 'تم إنشاء حساب المواطن وإرسال بيانات الدخول.',
+): Promise<{ citizen: CitizenProfile; linkedRequests: number }> {
+  const result = await createCitizenAdmin({
+    phone: reg.phone,
+    fullName: reg.fullName,
+    motherName: reg.motherName,
+    address: reg.address,
+    occupation: reg.occupation,
+    education: reg.education,
+    notes: reg.notes,
+    password,
+  });
+
+  const cleanAdminNotes = adminNotes.trim().slice(0, 1000);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'citizen_registrations', reg.id), {
+    status: 'تم التسجيل',
+    adminNotes: cleanAdminNotes,
+    citizenUid: result.citizen.uid,
+    updatedAt: serverTimestamp(),
+  });
+  if (reg.trackerId) {
+    batch.update(doc(db, 'citizen_registration_trackers', reg.trackerId), {
+      status: 'تم التسجيل',
+      adminNotes: cleanAdminNotes,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `citizen_registrations/${reg.id}`,
+    );
+  }
+
+  return result;
+}
+
+export async function updateCitizenRegistrationStatusAdmin(
+  reg: CitizenRegistrationRequest,
+  status: CitizenRegistrationStatus,
+  adminNotes = '',
+): Promise<void> {
+  const cleanAdminNotes = adminNotes.trim().slice(0, 1000);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'citizen_registrations', reg.id), {
+    status,
+    adminNotes: cleanAdminNotes,
+    updatedAt: serverTimestamp(),
+  });
+  if (reg.trackerId) {
+    batch.update(doc(db, 'citizen_registration_trackers', reg.trackerId), {
+      status,
+      adminNotes: cleanAdminNotes,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `citizen_registrations/${reg.id}`,
+    );
+  }
+}
+
+export async function deleteCitizenRegistrationAdmin(
+  reg: CitizenRegistrationRequest,
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'citizen_registrations', reg.id));
+  if (reg.trackerId) {
+    batch.delete(doc(db, 'citizen_registration_trackers', reg.trackerId));
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `citizen_registrations/${reg.id}`,
+    );
   }
 }
 

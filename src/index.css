@@ -2473,6 +2473,152 @@ th {
   min-width: 90px;
 }
 
+/* Citizen Self-Registration & Admin Pending Registrations */
+.citizen-auth-tabs {
+  max-width: 680px;
+  margin: 0 auto 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  background: linear-gradient(135deg, #f8f4e8 0%, #f1ead6 100%);
+  border: 1px solid #dfd2b0;
+  border-radius: 13px;
+}
+
+.citizen-auth-tab {
+  flex: 1;
+  min-width: 150px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #2f5145;
+  padding: 11px 14px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  transition: all 0.18s ease;
+}
+
+.citizen-auth-tab:hover {
+  background: rgba(255, 255, 255, 0.72);
+  color: #063d31;
+}
+
+.citizen-auth-tab.active {
+  background: linear-gradient(135deg, #0b6048 0%, #05352c 100%);
+  color: #f6e09e;
+  border-color: #c8a44d;
+  box-shadow: 0 6px 14px rgba(5, 45, 37, 0.18);
+}
+
+.reg-request-card {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.reg-form-grid {
+  text-align: right;
+}
+
+.citizen-auth-footer-cta {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px dashed rgba(200, 164, 77, 0.45);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+
+.reg-status-card {
+  text-align: right;
+}
+
+.reg-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: #fffdf7;
+  border: 1px solid #e3d7b8;
+}
+
+.reg-status-banner strong {
+  display: block;
+  font-size: 14px;
+  color: #073a2f;
+  margin-bottom: 4px;
+}
+
+.reg-status-banner p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #466057;
+  line-height: 1.7;
+}
+
+.reg-icon-ok {
+  color: #0d7a52;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.reg-icon-pending {
+  color: #b45309;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.reg-icon-bad {
+  color: #b91c1c;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.pending-reg-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, #fff9ea 0%, #f8efd4 100%);
+  border: 1.5px solid #d4b054;
+  border-radius: 13px;
+  padding: 14px 18px;
+  margin-bottom: 14px;
+}
+
+.pending-reg-banner strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: #07382e;
+}
+
+.pending-reg-banner small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #5b6d63;
+}
+
+.side-count-badge {
+  margin-inline-start: auto;
+  background: #d7b151;
+  color: #04241e;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
 @media print {
   .topline,
   .header,

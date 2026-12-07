@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardList,
+  Clock3,
   Copy,
   Crown,
   Database,
@@ -37,18 +38,24 @@ import {
   Square,
   Trash2,
   Upload,
+  UserCheck,
   UserCog,
+  UserPlus,
   Users,
   Volume2,
   X,
+  XCircle,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
   adminSignInWithEmail,
   adminSignInWithGoogle,
+  approveCitizenRegistrationAdmin,
   clearChantAudioAdmin,
   createAdminAccountOwner,
   createCitizenAdmin,
+  deleteCitizenAdmin,
+  deleteCitizenRegistrationAdmin,
   deleteInquiryAdmin,
   deleteInquiryRecordAdmin,
   deleteNewsAdmin,
@@ -62,6 +69,7 @@ import {
   listAllNewsAdmin,
   listAllSectionsAdmin,
   listAllServicesAdmin,
+  listCitizenRegistrationsAdmin,
   listCitizensAdmin,
   listInquiryRecordsAdmin,
   listRequestsAdmin,
@@ -82,6 +90,7 @@ import {
   signOutPortal,
   toggleAdminStatusOwner,
   updateCitizenAdmin,
+  updateCitizenRegistrationStatusAdmin,
   updateOwnAdminCredentials,
   updateRequestStatusAdmin,
 } from '../lib/portal-firestore';
@@ -115,6 +124,8 @@ import {
   REQUEST_STATUSES,
   type AdminProfile,
   type CitizenProfile,
+  type CitizenRegistrationRequest,
+  type CitizenRegistrationStatus,
   type DashboardStatsConfig,
   type FieldType,
   type InquiryRecord,
@@ -228,7 +239,31 @@ export function AdminDashboard({
   const [savingReqNotes, setSavingReqNotes] = useState(false);
   const [linkingReqs, setLinkingReqs] = useState(false);
 
-  // Citizens creation, edit & password reset
+  // Citizens creation, edit, delete, registration requests & password reset
+  const [citizenRegistrations, setCitizenRegistrations] = useState<
+    CitizenRegistrationRequest[]
+  >([]);
+  const [citizensSubTab, setCitizensSubTab] = useState<'accounts' | 'registrations'>(
+    'accounts',
+  );
+  const [regSearch, setRegSearch] = useState('');
+  const [regStatusFilter, setRegStatusFilter] = useState<
+    'ALL' | CitizenRegistrationStatus
+  >('ALL');
+  const [approvingReg, setApprovingReg] =
+    useState<CitizenRegistrationRequest | null>(null);
+  const [approvePassword, setApprovePassword] = useState('');
+  const [approveAdminNotes, setApproveAdminNotes] = useState('');
+  const [approvingSubmitting, setApprovingSubmitting] = useState(false);
+  const [approveError, setApproveError] = useState('');
+  const [confirmDeleteRegId, setConfirmDeleteRegId] = useState<string | null>(
+    null,
+  );
+  const [confirmDeleteCitizenUid, setConfirmDeleteCitizenUid] = useState<
+    string | null
+  >(null);
+  const [savingEditCitizen, setSavingEditCitizen] = useState(false);
+
   const [citizenSearch, setCitizenSearch] = useState('');
   const [newCitizen, setNewCitizen] = useState({
     fullName: '',
@@ -441,10 +476,11 @@ export function AdminDashboard({
     if (!admin) return;
     setLoadingAll(true);
     try {
-      const [reqs, cits, svcs, inqs, nws, secs, admns, stgs, wdgs] =
+      const [reqs, cits, regs, svcs, inqs, nws, secs, admns, stgs, wdgs] =
         await Promise.all([
           listRequestsAdmin(),
           listCitizensAdmin(),
+          listCitizenRegistrationsAdmin(),
           listAllServicesAdmin(),
           listAllInquiriesAdmin(),
           listAllNewsAdmin(),
@@ -455,6 +491,7 @@ export function AdminDashboard({
         ]);
       setRequests(reqs);
       setCitizens(cits);
+      setCitizenRegistrations(regs);
       setServices(svcs);
       setInquiries(inqs.length ? inqs : DEFAULT_INQUIRIES);
       setNews(nws);
@@ -645,6 +682,25 @@ export function AdminDashboard({
     );
   }, [citizens, citizenSearch]);
 
+  const pendingRegistrationsCount = useMemo(
+    () => citizenRegistrations.filter((r) => r.status === 'قيد المراجعة').length,
+    [citizenRegistrations],
+  );
+
+  const filteredRegistrations = useMemo(() => {
+    const q = regSearch.trim().toLowerCase();
+    return citizenRegistrations.filter((r) => {
+      if (regStatusFilter !== 'ALL' && r.status !== regStatusFilter) return false;
+      if (!q) return true;
+      return (
+        r.fullName.toLowerCase().includes(q) ||
+        r.phone.includes(q) ||
+        r.regCode.toLowerCase().includes(q) ||
+        r.address.toLowerCase().includes(q)
+      );
+    });
+  }, [citizenRegistrations, regSearch, regStatusFilter]);
+
   // Handlers
   const handleStatusChange = async (req: PortalRequest, status: RequestStatus) => {
     try {
@@ -813,7 +869,8 @@ export function AdminDashboard({
 
   const handleSaveEditCitizen = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editingCitizen) return;
+    if (!editingCitizen || savingEditCitizen) return;
+    setSavingEditCitizen(true);
     try {
       await updateCitizenAdmin(editingCitizen.uid, {
         fullName: editingCitizen.fullName,
@@ -823,14 +880,132 @@ export function AdminDashboard({
         occupation: editingCitizen.occupation,
         education: editingCitizen.education,
         notes: editingCitizen.notes,
+        status: editingCitizen.status,
       });
       setCitizens((prev) =>
         prev.map((c) => (c.uid === editingCitizen.uid ? editingCitizen : c)),
       );
       setEditingCitizen(null);
       onNotice('تم تحديث بيانات المواطن بنجاح.');
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'INVALID_PHONE') {
+        onNotice('رقم الهاتف المدخل غير صالح. يرجى التأكد من الأرقام.');
+      } else {
+        onNotice('تعذر تحديث بيانات المواطن.');
+      }
+    } finally {
+      setSavingEditCitizen(false);
+    }
+  };
+
+  const handleDeleteCitizen = async (person: CitizenProfile) => {
+    try {
+      await deleteCitizenAdmin(person.uid);
+      setCitizens((prev) => prev.filter((c) => c.uid !== person.uid));
+      setConfirmDeleteCitizenUid(null);
+      onNotice(`تم حذف ملف المواطن «${person.fullName}» من السجلات بنجاح.`);
     } catch {
-      onNotice('تعذر تحديث بيانات المواطن.');
+      onNotice('تعذر حذف حساب المواطن.');
+    }
+  };
+
+  const handleOpenApproveRegistration = (reg: CitizenRegistrationRequest) => {
+    setApprovingReg(reg);
+    setApprovePassword(generateNumericPasscode());
+    setApproveAdminNotes(
+      'تم التسجيل بنجاح. يمكنك الآن تسجيل الدخول برقم الهاتف والرمز المرسل لك.',
+    );
+    setApproveError('');
+  };
+
+  const handleConfirmApproveRegistration = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!approvingReg || approvingSubmitting) return;
+    setApproveError('');
+
+    if (approvePassword.length < 6 || approvePassword.length > 64) {
+      setApproveError('الرمز السري يجب أن يتكون من 6 أحرف أو أرقام على الأقل.');
+      return;
+    }
+
+    setApprovingSubmitting(true);
+    try {
+      const res = await approveCitizenRegistrationAdmin(
+        approvingReg,
+        approvePassword,
+        approveAdminNotes,
+      );
+      setCitizens((prev) => [res.citizen, ...prev]);
+      setCitizenRegistrations((prev) =>
+        prev.map((item) =>
+          item.id === approvingReg.id
+            ? {
+                ...item,
+                status: 'تم التسجيل',
+                adminNotes: approveAdminNotes,
+                citizenUid: res.citizen.uid,
+              }
+            : item,
+        ),
+      );
+      setCreatedCitizenReceipt({
+        fullName: res.citizen.fullName,
+        phone: res.citizen.phone,
+        passcode: approvePassword,
+      });
+      setApprovingReg(null);
+      onNotice(
+        `تمت الموافقة وتثبيت حالة «تم التسجيل» للمواطن ${res.citizen.fullName}. انسخ اليوزر والرمز وأرسلهما له.`,
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error || '');
+      let friendly = 'تعذر إنشاء الحساب واعتماد طلب التسجيل.';
+      if (msg === 'CITIZEN_PHONE_EXISTS') {
+        friendly = 'رقم الهاتف هذا مسجل مسبقاً في حسابات المواطنين.';
+      } else if (msg === 'INVALID_PHONE') {
+        friendly = 'رقم الهاتف في طلب التسجيل غير صالح.';
+      } else if (
+        msg === 'EMAIL_PASSWORD_DISABLED' ||
+        msg.includes('operation-not-allowed')
+      ) {
+        friendly =
+          'يتطلب تفعيل Email/Password في Firebase Console لإنشاء حساب المواطن.';
+      } else if (msg === 'ADMIN_UNAUTHORIZED') {
+        friendly = 'لا تملك صلاحية إنشاء حسابات المواطنين.';
+      }
+      setApproveError(friendly);
+      onNotice(friendly);
+    } finally {
+      setApprovingSubmitting(false);
+    }
+  };
+
+  const handleRejectRegistration = async (reg: CitizenRegistrationRequest) => {
+    try {
+      const reason = 'لم تتم الموافقة على طلب التسجيل. يرجى مراجعة الإدارة.';
+      await updateCitizenRegistrationStatusAdmin(reg, 'مرفوض', reason);
+      setCitizenRegistrations((prev) =>
+        prev.map((item) =>
+          item.id === reg.id
+            ? { ...item, status: 'مرفوض', adminNotes: reason }
+            : item,
+        ),
+      );
+      onNotice(`تم تحديث حالة طلب ${reg.fullName} إلى «مرفوض».`);
+    } catch {
+      onNotice('تعذر تحديث حالة طلب التسجيل.');
+    }
+  };
+
+  const handleDeleteRegistration = async (reg: CitizenRegistrationRequest) => {
+    try {
+      await deleteCitizenRegistrationAdmin(reg);
+      setCitizenRegistrations((prev) => prev.filter((r) => r.id !== reg.id));
+      setConfirmDeleteRegId(null);
+      onNotice(`تم حذف طلب تسجيل «${reg.fullName}».`);
+    } catch {
+      onNotice('تعذر حذف طلب التسجيل.');
     }
   };
 
@@ -2044,6 +2219,11 @@ export function AdminDashboard({
             >
               <Icon size={17} />
               <span>{label}</span>
+              {id === 'citizens' && pendingRegistrationsCount > 0 && (
+                <em className="side-count-badge tabular-nums">
+                  {pendingRegistrationsCount}
+                </em>
+              )}
             </button>
           ))}
           <button type="button" onClick={() => void handleLogout()}>
@@ -2652,7 +2832,9 @@ export function AdminDashboard({
           {tab === 'citizens' && (
             <>
               <div className="admin-title">
-                <h2>حسابات المواطنين ({citizens.length.toLocaleString('ar-IQ')})</h2>
+                <h2>
+                  إدارة المواطنين وطلبات التسجيل ({citizens.length.toLocaleString('ar-IQ')})
+                </h2>
                 <div className="editor-actions">
                   <button
                     type="button"
@@ -2673,291 +2855,507 @@ export function AdminDashboard({
                 </div>
               </div>
 
-              <form className="editor-card" onSubmit={handleCreateCitizen}>
-                <h3>إنشاء حساب مواطن (الدخول برقم الهاتف والرمز المُعيّن من الإدارة)</h3>
-                <div className="form-grid-2">
-                  <input
-                    required
-                    value={newCitizen.fullName}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, fullName: e.target.value }))
-                    }
-                    placeholder="الاسم الكامل *"
-                  />
-                  <input
-                    value={newCitizen.motherName}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, motherName: e.target.value }))
-                    }
-                    placeholder="اسم الأم"
-                  />
-                  <input
-                    required
-                    inputMode="tel"
-                    dir="ltr"
-                    style={{ textAlign: 'right' }}
-                    value={newCitizen.phone}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, phone: e.target.value }))
-                    }
-                    placeholder="رقم الهاتف (للدخول بدلاً عن البريد) *"
-                  />
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input
-                      required
-                      type={showCitizenCode ? 'text' : 'password'}
-                      minLength={6}
-                      value={newCitizen.password}
-                      onChange={(e) =>
-                        setNewCitizen((p) => ({ ...p, password: e.target.value }))
-                      }
-                      placeholder="الرمز السري للمواطن (6 أرقام/أحرف فأكثر) *"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-light"
-                      style={{ padding: '10px 10px' }}
-                      onClick={() => setShowCitizenCode((v) => !v)}
-                      title={showCitizenCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
-                      aria-label={showCitizenCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
-                    >
-                      {showCitizenCode ? <EyeOff size={15} /> : <Eye size={15} />}
-                    </button>
+              <div className="settings-subtabs" role="tablist" aria-label="تبويبات المواطنين">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={citizensSubTab === 'accounts'}
+                  className={`settings-subtab-btn ${
+                    citizensSubTab === 'accounts' ? 'active' : ''
+                  }`}
+                  onClick={() => setCitizensSubTab('accounts')}
+                >
+                  <Users size={16} />
+                  <span>
+                    حسابات المواطنين ({citizens.length.toLocaleString('ar-IQ')})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={citizensSubTab === 'registrations'}
+                  className={`settings-subtab-btn ${
+                    citizensSubTab === 'registrations' ? 'active' : ''
+                  }`}
+                  onClick={() => setCitizensSubTab('registrations')}
+                >
+                  <UserPlus size={16} />
+                  <span>
+                    طلبات التسجيل الجديدة (
+                    {pendingRegistrationsCount > 0
+                      ? `${pendingRegistrationsCount} قيد المراجعة`
+                      : citizenRegistrations.length.toLocaleString('ar-IQ')}
+                    )
+                  </span>
+                </button>
+              </div>
+
+              {createdCitizenReceipt && (
+                <div className="result-card" style={{ marginBottom: 14 }}>
+                  <div className="result-head">
+                    <strong>
+                      تم إنشاء حساب {createdCitizenReceipt.fullName} (تم التسجيل)
+                    </strong>
                     <button
                       type="button"
                       className="btn btn-gold"
-                      style={{ padding: '10px 12px' }}
+                      style={{ padding: '7px 12px', fontSize: 12 }}
                       onClick={() => {
-                        setShowCitizenCode(true);
-                        setNewCitizen((p) => ({
-                          ...p,
-                          password: generateNumericPasscode(),
-                        }));
+                        const text = `بوابة حركة الصادقون - مجموعة المركز\nتم التسجيل وتفعيل حسابك بنجاح.\nاليوزر (رقم الهاتف): ${createdCitizenReceipt.phone}\nالرمز السري: ${createdCitizenReceipt.passcode}`;
+                        void navigator.clipboard
+                          .writeText(text)
+                          .then(() =>
+                            onNotice('تم نسخ اليوزر والرمز السري لإرسالهما للمواطن.'),
+                          )
+                          .catch(() => undefined);
                       }}
-                      title="توليد رمز سري تلقائي"
                     >
-                      <Sparkles size={14} />
-                      توليد رمز
+                      <Copy size={14} />
+                      نسخ اليوزر والرمز لإرساله للمواطن
                     </button>
                   </div>
-                  <input
-                    value={newCitizen.address}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, address: e.target.value }))
-                    }
-                    placeholder="عنوان السكن"
-                  />
-                  <input
-                    value={newCitizen.occupation}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, occupation: e.target.value }))
-                    }
-                    placeholder="المهنة"
-                  />
-                  <input
-                    value={newCitizen.education}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, education: e.target.value }))
-                    }
-                    placeholder="التحصيل الدراسي"
-                  />
-                  <input
-                    value={newCitizen.notes}
-                    onChange={(e) =>
-                      setNewCitizen((p) => ({ ...p, notes: e.target.value }))
-                    }
-                    placeholder="ملاحظات"
-                  />
+                  <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                    اليوزر (رقم الهاتف):{' '}
+                    <b dir="ltr" className="tabular-nums">
+                      {createdCitizenReceipt.phone}
+                    </b>{' '}
+                    · الرمز السري:{' '}
+                    <b dir="ltr" className="tabular-nums">
+                      {createdCitizenReceipt.passcode}
+                    </b>
+                  </p>
                 </div>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={savingCitizen}
-                >
-                  <Plus size={16} />
-                  {savingCitizen ? 'جارٍ الإنشاء…' : 'إنشاء حساب المواطن وتثبيت الرمز'}
-                </button>
-                {createdCitizenReceipt && (
-                  <div className="result-card" style={{ marginTop: 6 }}>
-                    <div className="result-head">
-                      <strong>
-                        تم إنشاء حساب {createdCitizenReceipt.fullName} بنجاح
-                      </strong>
-                      <button
-                        type="button"
-                        className="btn btn-light"
-                        style={{ padding: '6px 10px', fontSize: 12 }}
-                        onClick={() => {
-                          const text = `بوابة حركة الصادقون - مجموعة المركز\nرقم الهاتف للدخول: ${createdCitizenReceipt.phone}\nالرمز السري: ${createdCitizenReceipt.passcode}`;
-                          void navigator.clipboard
-                            .writeText(text)
-                            .then(() => onNotice('تم نسخ رقم الهاتف والرمز السري لتسليمه للمواطن.'))
-                            .catch(() => undefined);
-                        }}
-                      >
-                        <Copy size={14} />
-                        نسخ بيانات الدخول للمواطن
-                      </button>
-                    </div>
-                    <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
-                      رقم الهاتف:{' '}
-                      <b dir="ltr" className="tabular-nums">
-                        {createdCitizenReceipt.phone}
-                      </b>{' '}
-                      · الرمز السري:{' '}
-                      <b dir="ltr" className="tabular-nums">
-                        {createdCitizenReceipt.passcode}
-                      </b>
-                    </p>
+              )}
+
+              {citizensSubTab === 'accounts' && pendingRegistrationsCount > 0 && (
+                <div className="pending-reg-banner">
+                  <div>
+                    <strong>
+                      <Clock3 size={16} /> يوجد{' '}
+                      {pendingRegistrationsCount.toLocaleString('ar-IQ')} طلب تسجيل
+                      مواطن جديد «قيد المراجعة»
+                    </strong>
+                    <small>
+                      يمكنك مراجعة الطلبات والضغط على «تم التسجيل» لإنشاء الحساب
+                      وإرسال اليوزر والرمز للمواطن مباشرة.
+                    </small>
                   </div>
-                )}
-                {citizenFormError && (
-                  <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
-                    <div>{citizenFormError}</div>
-                    {citizenNeedsEmailProvider && (
-                      <div style={{ marginTop: 8 }}>
-                        <div>
-                          <b>خطوة التفعيل (مرة واحدة فقط — تستغرق 10 ثوانٍ):</b>
-                        </div>
-                        <div>
-                          1. افتح صفحة Sign-in method ← اختر <b>Email/Password</b> ← فعّل الخيار الأول <b>Enable</b> واضغط <b>Save</b>.
-                        </div>
-                        <a
-                          href={firebaseProvidersUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-gold"
-                          style={{ marginTop: 10, textDecoration: 'none' }}
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() => setCitizensSubTab('registrations')}
+                  >
+                    <UserCheck size={16} />
+                    مراجعة طلبات التسجيل ({pendingRegistrationsCount})
+                  </button>
+                </div>
+              )}
+
+              {citizensSubTab === 'registrations' && (
+                <>
+                  <div className="filter-bar">
+                    <div className="filter-search">
+                      <Search size={15} />
+                      <input
+                        value={regSearch}
+                        onChange={(e) => setRegSearch(e.target.value)}
+                        placeholder="ابحث بالاسم أو رقم الهاتف أو رمز التسجيل..."
+                      />
+                    </div>
+                    <select
+                      value={regStatusFilter}
+                      onChange={(e) =>
+                        setRegStatusFilter(
+                          e.target.value as 'ALL' | CitizenRegistrationStatus,
+                        )
+                      }
+                    >
+                      <option value="ALL">جميع الحالات</option>
+                      <option value="قيد المراجعة">قيد المراجعة</option>
+                      <option value="تم التسجيل">تم التسجيل</option>
+                      <option value="مرفوض">مرفوض</option>
+                    </select>
+                  </div>
+
+                  {filteredRegistrations.length === 0 ? (
+                    <div className="empty-state">
+                      <UserPlus size={32} />
+                      <p>لا توجد طلبات تسجيل مواطنين جديدة مطابقة.</p>
+                    </div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>الرمز</th>
+                            <th>الاسم الكامل</th>
+                            <th>اسم الأم</th>
+                            <th>رقم الهاتف (اليوزر)</th>
+                            <th>السكن والمهنة</th>
+                            <th>الحالة</th>
+                            <th>التاريخ</th>
+                            <th>إجراءات المدير</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredRegistrations.map((reg) => (
+                            <tr key={reg.id}>
+                              <td className="tabular-nums font-bold">{reg.regCode}</td>
+                              <td className="font-bold">{reg.fullName}</td>
+                              <td>{reg.motherName || '—'}</td>
+                              <td dir="ltr" className="tabular-nums">
+                                {reg.phone}
+                              </td>
+                              <td>
+                                {reg.address || '—'}
+                                {reg.occupation ? ` · ${reg.occupation}` : ''}
+                              </td>
+                              <td>
+                                <span
+                                  className={`status ${
+                                    reg.status === 'تم التسجيل'
+                                      ? 'status-ok'
+                                      : reg.status === 'مرفوض'
+                                        ? 'status-bad'
+                                        : 'status-pending'
+                                  }`}
+                                >
+                                  {reg.status}
+                                </span>
+                              </td>
+                              <td className="tabular-nums">
+                                {new Date(reg.createdAt).toLocaleDateString('ar-IQ')}
+                              </td>
+                              <td>
+                                <div className="editor-actions">
+                                  {reg.status !== 'تم التسجيل' && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-gold"
+                                      style={{ padding: '6px 10px', fontSize: 11 }}
+                                      onClick={() => handleOpenApproveRegistration(reg)}
+                                    >
+                                      <UserCheck size={13} />
+                                      تم التسجيل وإنشاء حساب
+                                    </button>
+                                  )}
+                                  {reg.status === 'قيد المراجعة' && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 9px', fontSize: 11 }}
+                                      onClick={() => void handleRejectRegistration(reg)}
+                                    >
+                                      <XCircle size={13} />
+                                      رفض
+                                    </button>
+                                  )}
+                                  {confirmDeleteRegId === reg.id ? (
+                                    <button
+                                      type="button"
+                                      className="btn-danger-mini"
+                                      onClick={() => void handleDeleteRegistration(reg)}
+                                    >
+                                      تأكيد الحذف
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 9px', fontSize: 11 }}
+                                      onClick={() => setConfirmDeleteRegId(reg.id)}
+                                      title="حذف طلب التسجيل"
+                                    >
+                                      <Trash2 size={13} />
+                                      حذف
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {citizensSubTab === 'accounts' && (
+                <>
+                  <form className="editor-card" onSubmit={handleCreateCitizen}>
+                    <h3>إنشاء حساب مواطن (الدخول برقم الهاتف والرمز المُعيّن من الإدارة)</h3>
+                    <div className="form-grid-2">
+                      <input
+                        required
+                        value={newCitizen.fullName}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, fullName: e.target.value }))
+                        }
+                        placeholder="الاسم الكامل *"
+                      />
+                      <input
+                        value={newCitizen.motherName}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, motherName: e.target.value }))
+                        }
+                        placeholder="اسم الأم"
+                      />
+                      <input
+                        required
+                        inputMode="tel"
+                        dir="ltr"
+                        style={{ textAlign: 'right' }}
+                        value={newCitizen.phone}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, phone: e.target.value }))
+                        }
+                        placeholder="رقم الهاتف (للدخول بدلاً عن البريد) *"
+                      />
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          required
+                          type={showCitizenCode ? 'text' : 'password'}
+                          minLength={6}
+                          value={newCitizen.password}
+                          onChange={(e) =>
+                            setNewCitizen((p) => ({ ...p, password: e.target.value }))
+                          }
+                          placeholder="الرمز السري للمواطن (6 أرقام/أحرف فأكثر) *"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-light"
+                          style={{ padding: '10px 10px' }}
+                          onClick={() => setShowCitizenCode((v) => !v)}
+                          title={showCitizenCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
+                          aria-label={showCitizenCode ? 'إخفاء الرمز' : 'إظهار الرمز'}
                         >
-                          فتح صفحة التفعيل في Firebase Console
-                        </a>
+                          {showCitizenCode ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          style={{ padding: '10px 12px' }}
+                          onClick={() => {
+                            setShowCitizenCode(true);
+                            setNewCitizen((p) => ({
+                              ...p,
+                              password: generateNumericPasscode(),
+                            }));
+                          }}
+                          title="توليد رمز سري تلقائي"
+                        >
+                          <Sparkles size={14} />
+                          توليد رمز
+                        </button>
+                      </div>
+                      <input
+                        value={newCitizen.address}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, address: e.target.value }))
+                        }
+                        placeholder="عنوان السكن"
+                      />
+                      <input
+                        value={newCitizen.occupation}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, occupation: e.target.value }))
+                        }
+                        placeholder="المهنة"
+                      />
+                      <input
+                        value={newCitizen.education}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, education: e.target.value }))
+                        }
+                        placeholder="التحصيل الدراسي"
+                      />
+                      <input
+                        value={newCitizen.notes}
+                        onChange={(e) =>
+                          setNewCitizen((p) => ({ ...p, notes: e.target.value }))
+                        }
+                        placeholder="ملاحظات"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={savingCitizen}
+                    >
+                      <Plus size={16} />
+                      {savingCitizen ? 'جارٍ الإنشاء…' : 'إنشاء حساب المواطن وتثبيت الرمز'}
+                    </button>
+                    {citizenFormError && (
+                      <div className="login-error-box" role="alert" style={{ marginTop: 6 }}>
+                        <div>{citizenFormError}</div>
+                        {citizenNeedsEmailProvider && (
+                          <div style={{ marginTop: 8 }}>
+                            <div>
+                              <b>خطوة التفعيل (مرة واحدة فقط — تستغرق 10 ثوانٍ):</b>
+                            </div>
+                            <div>
+                              1. افتح صفحة Sign-in method ← اختر <b>Email/Password</b> ← فعّل الخيار الأول <b>Enable</b> واضغط <b>Save</b>.
+                            </div>
+                            <a
+                              href={firebaseProvidersUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-gold"
+                              style={{ marginTop: 10, textDecoration: 'none' }}
+                            >
+                              فتح صفحة التفعيل في Firebase Console
+                            </a>
+                          </div>
+                        )}
                       </div>
                     )}
+                    <p className="muted">
+                      يسجل المواطن دخوله برقم الهاتف والرمز السري فقط (بدون بريد
+                      إلكتروني). لا يُخزن الرمز داخل Firestore وتُربط طلباته السابقة
+                      المطابقة لرقم الهاتف تلقائياً.
+                    </p>
+                  </form>
+
+                  <div className="filter-bar">
+                    <div className="filter-search">
+                      <Search size={15} />
+                      <input
+                        value={citizenSearch}
+                        onChange={(e) => setCitizenSearch(e.target.value)}
+                        placeholder="ابحث بالاسم أو رقم الهاتف..."
+                      />
+                    </div>
                   </div>
-                )}
-                <p className="muted">
-                  يسجل المواطن دخوله برقم الهاتف والرمز السري فقط (بدون بريد
-                  إلكتروني). لا يُخزن الرمز داخل Firestore وتُربط طلباته السابقة
-                  المطابقة لرقم الهاتف تلقائياً.
-                </p>
-              </form>
 
-              <div className="filter-bar">
-                <div className="filter-search">
-                  <Search size={15} />
-                  <input
-                    value={citizenSearch}
-                    onChange={(e) => setCitizenSearch(e.target.value)}
-                    placeholder="ابحث بالاسم أو رقم الهاتف..."
-                  />
-                </div>
-              </div>
-
-              {filteredCitizens.length === 0 ? (
-                <div className="empty-state">
-                  <Users size={32} />
-                  <p>لا توجد حسابات مواطنين مطابقة.</p>
-                </div>
-              ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>الاسم</th>
-                        <th>اسم الأم</th>
-                        <th>رقم الهاتف</th>
-                        <th>العنوان</th>
-                        <th>المهنة</th>
-                        <th>الحالة</th>
-                        <th>استمارة المحبين</th>
-                        <th>إجراءات</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredCitizens.map((person) => (
-                        <tr key={person.uid}>
-                          <td className="font-bold">{person.fullName}</td>
-                          <td>{person.motherName || '—'}</td>
-                          <td className="tabular-nums">{person.phone}</td>
-                          <td>{person.address || '—'}</td>
-                          <td>{person.occupation || '—'}</td>
-                          <td>
-                            <span
-                              className={`status ${person.status === 'موقوف' ? 'status-bad' : 'status-ok'}`}
-                            >
-                              {person.status}
-                            </span>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className={
-                                person.supportersForm
-                                  ? 'btn btn-gold'
-                                  : 'btn btn-light'
-                              }
-                              style={{ padding: '5px 10px', fontSize: 11 }}
-                              onClick={() => setViewingSupportersCitizen(person)}
-                              title="عرض استمارة المحبين الخاصة بالمواطن"
-                            >
-                              <Crown size={13} />
-                              {person.supportersForm
-                                ? 'مكتملة · عرض'
-                                : 'غير مملوءة'}
-                            </button>
-                          </td>
-                          <td>
-                            <div className="editor-actions">
-                              <button
-                                type="button"
-                                className="btn btn-gold"
-                                style={{ padding: '6px 9px', fontSize: 11 }}
-                                onClick={() => handleExportSingleCitizenExcel(person)}
-                                title="تحميل ملف إكسل خاص بهذا المواطن فقط"
-                              >
-                                <Download size={13} />
-                                إكسل خاص
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-light"
-                                style={{ padding: '6px 9px', fontSize: 11 }}
-                                onClick={() => setEditingCitizen({ ...person })}
-                                title="تعديل البيانات"
-                              >
-                                <Edit3 size={13} />
-                                تعديل
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-light"
-                                style={{ padding: '6px 9px', fontSize: 11 }}
-                                onClick={() => {
-                                  setResetTarget(person);
-                                  setResetNewPass('');
-                                }}
-                                title="تغيير رمز الدخول"
-                              >
-                                <KeyRound size={13} />
-                                الرمز
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-light"
-                                style={{ padding: '6px 9px', fontSize: 11 }}
-                                onClick={() =>
-                                  void handleToggleCitizenStatus(person)
-                                }
-                              >
-                                {person.status === 'موقوف' ? 'تفعيل' : 'إيقاف'}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                  {filteredCitizens.length === 0 ? (
+                    <div className="empty-state">
+                      <Users size={32} />
+                      <p>لا توجد حسابات مواطنين مطابقة.</p>
+                    </div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>الاسم</th>
+                            <th>اسم الأم</th>
+                            <th>رقم الهاتف</th>
+                            <th>العنوان</th>
+                            <th>المهنة</th>
+                            <th>الحالة</th>
+                            <th>استمارة المحبين</th>
+                            <th>إجراءات</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredCitizens.map((person) => (
+                            <tr key={person.uid}>
+                              <td className="font-bold">{person.fullName}</td>
+                              <td>{person.motherName || '—'}</td>
+                              <td className="tabular-nums">{person.phone}</td>
+                              <td>{person.address || '—'}</td>
+                              <td>{person.occupation || '—'}</td>
+                              <td>
+                                <span
+                                  className={`status ${person.status === 'موقوف' ? 'status-bad' : 'status-ok'}`}
+                                >
+                                  {person.status}
+                                </span>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className={
+                                    person.supportersForm
+                                      ? 'btn btn-gold'
+                                      : 'btn btn-light'
+                                  }
+                                  style={{ padding: '5px 10px', fontSize: 11 }}
+                                  onClick={() => setViewingSupportersCitizen(person)}
+                                  title="عرض استمارة المحبين الخاصة بالمواطن"
+                                >
+                                  <Crown size={13} />
+                                  {person.supportersForm
+                                    ? 'مكتملة · عرض'
+                                    : 'غير مملوءة'}
+                                </button>
+                              </td>
+                              <td>
+                                <div className="editor-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-gold"
+                                    style={{ padding: '6px 9px', fontSize: 11 }}
+                                    onClick={() => handleExportSingleCitizenExcel(person)}
+                                    title="تحميل ملف إكسل خاص بهذا المواطن فقط"
+                                  >
+                                    <Download size={13} />
+                                    إكسل خاص
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-light"
+                                    style={{ padding: '6px 9px', fontSize: 11 }}
+                                    onClick={() => setEditingCitizen({ ...person })}
+                                    title="تعديل بيانات المواطن"
+                                  >
+                                    <Edit3 size={13} />
+                                    تعديل
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-light"
+                                    style={{ padding: '6px 9px', fontSize: 11 }}
+                                    onClick={() => {
+                                      setResetTarget(person);
+                                      setResetNewPass('');
+                                    }}
+                                    title="تغيير رمز الدخول"
+                                  >
+                                    <KeyRound size={13} />
+                                    الرمز
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-light"
+                                    style={{ padding: '6px 9px', fontSize: 11 }}
+                                    onClick={() =>
+                                      void handleToggleCitizenStatus(person)
+                                    }
+                                  >
+                                    {person.status === 'موقوف' ? 'تفعيل' : 'إيقاف'}
+                                  </button>
+                                  {confirmDeleteCitizenUid === person.uid ? (
+                                    <button
+                                      type="button"
+                                      className="btn-danger-mini"
+                                      onClick={() => void handleDeleteCitizen(person)}
+                                    >
+                                      تأكيد الحذف
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn-light"
+                                      style={{ padding: '6px 9px', fontSize: 11, color: '#991b1b' }}
+                                      onClick={() => setConfirmDeleteCitizenUid(person.uid)}
+                                      title="حذف حساب المواطن"
+                                    >
+                                      <Trash2 size={13} />
+                                      حذف
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
@@ -4958,6 +5356,21 @@ export function AdminDashboard({
                 />
               </label>
               <label>
+                <span>حالة الحساب</span>
+                <select
+                  value={editingCitizen.status}
+                  onChange={(e) =>
+                    setEditingCitizen({
+                      ...editingCitizen,
+                      status: e.target.value === 'موقوف' ? 'موقوف' : 'فعال',
+                    })
+                  }
+                >
+                  <option value="فعال">فعال</option>
+                  <option value="موقوف">موقوف</option>
+                </select>
+              </label>
+              <label>
                 <span>ملاحظات</span>
                 <textarea
                   rows={2}
@@ -4967,8 +5380,100 @@ export function AdminDashboard({
                   }
                 />
               </label>
-              <button type="submit" className="btn btn-primary">
-                حفظ التعديلات
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={savingEditCitizen}
+              >
+                {savingEditCitizen ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Approve Citizen Registration & Issue Credentials Modal */}
+      {approvingReg && (
+        <div className="modal-backdrop" onClick={() => setApprovingReg(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setApprovingReg(null)}
+            >
+              <X size={18} />
+            </button>
+            <span className="kicker">اعتماد طلب تسجيل مواطن جديد</span>
+            <h2>تثبيت «تم التسجيل» وإنشاء البروفايل</h2>
+            <p className="muted">
+              سيتم إنشاء ملف شخصي جديد للمواطن <b>{approvingReg.fullName}</b> وتغيير
+              حالة طلبه إلى <b>«تم التسجيل»</b> لتسليمه اليوزر والرمز.
+            </p>
+            <form onSubmit={handleConfirmApproveRegistration} className="request-form">
+              <div className="editor-card" style={{ padding: 12 }}>
+                <p style={{ margin: '0 0 4px' }}>
+                  <b>اليوزر (رقم الهاتف):</b>{' '}
+                  <span dir="ltr" className="tabular-nums">
+                    {approvingReg.phone}
+                  </span>
+                </p>
+                <p style={{ margin: 0 }}>
+                  <b>رمز الطلب:</b>{' '}
+                  <span dir="ltr" className="tabular-nums">
+                    {approvingReg.regCode}
+                  </span>
+                </p>
+              </div>
+
+              <label>
+                <span>الرمز السري لحساب المواطن *</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    required
+                    type="text"
+                    minLength={6}
+                    maxLength={64}
+                    value={approvePassword}
+                    onChange={(e) => setApprovePassword(e.target.value)}
+                    placeholder="أدخل الرمز السري المخصص للمواطن"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() => setApprovePassword(generateNumericPasscode())}
+                  >
+                    <Sparkles size={14} />
+                    توليد رمز
+                  </button>
+                </div>
+              </label>
+
+              <label>
+                <span>ملاحظة تظهر للمواطن مع حالة «تم التسجيل»</span>
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={approveAdminNotes}
+                  onChange={(e) => setApproveAdminNotes(e.target.value)}
+                  placeholder="مثال: تم التسجيل بنجاح. يمكنك الدخول برقم الهاتف والرمز المرسل لك."
+                />
+              </label>
+
+              {approveError && (
+                <div className="login-error-box" role="alert">
+                  {approveError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-gold"
+                disabled={approvingSubmitting}
+              >
+                <UserCheck size={16} />
+                {approvingSubmitting
+                  ? 'جارٍ إنشاء الحساب…'
+                  : 'اعتماد وكتب «تم التسجيل» وتجهيز البيانات'}
               </button>
             </form>
           </div>

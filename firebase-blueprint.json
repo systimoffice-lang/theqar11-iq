@@ -683,6 +683,114 @@
         }
       },
       "required": ["id", "mediaKey", "index", "totalChunks", "mimeType", "data", "version", "createdAt", "updatedAt"]
+    },
+    "CitizenRegistration": {
+      "title": "CitizenRegistration",
+      "description": "Self-submitted citizen registration request awaiting admin review and account provisioning.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "regCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "motherName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+]+$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "occupation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["قيد المراجعة", "تم التسجيل", "مرفوض"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "citizenUid": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "trackerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "regCode", "fullName", "phone", "status", "trackerId", "createdAt", "updatedAt"]
+    },
+    "CitizenRegistrationTracker": {
+      "title": "CitizenRegistrationTracker",
+      "description": "Zero-PII status tracker for citizen registration requests keyed by SHA-256('citizen_reg:' + canonicalPhone).",
+      "type": "object",
+      "properties": {
+        "regId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "regCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["قيد المراجعة", "تم التسجيل", "مرفوض"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["regId", "regCode", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -733,6 +841,14 @@
     "/portal_audio_chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/PortalAudioChunk" },
       "description": "Publicly readable chunked audio segments for portal chant audio managed by admins."
+    },
+    "/citizen_registrations/{regId}": {
+      "schema": { "$ref": "#/entities/CitizenRegistration" },
+      "description": "Incoming citizen registration requests awaiting admin review and account provisioning."
+    },
+    "/citizen_registration_trackers/{trackerId}": {
+      "schema": { "$ref": "#/entities/CitizenRegistrationTracker" },
+      "description": "Zero-PII registration status tracker keyed by SHA-256('citizen_reg:' + canonicalPhone)."
     }
   }
 }

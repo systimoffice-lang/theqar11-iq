@@ -79,6 +79,35 @@ export interface CitizenProfile {
   updatedAt?: string;
 }
 
+export type CitizenRegistrationStatus = 'قيد المراجعة' | 'تم التسجيل' | 'مرفوض';
+
+export interface CitizenRegistrationRequest {
+  id: string;
+  regCode: string;
+  fullName: string;
+  motherName: string;
+  phone: string;
+  address: string;
+  occupation: string;
+  education: string;
+  notes: string;
+  status: CitizenRegistrationStatus;
+  adminNotes: string;
+  citizenUid: string | null;
+  trackerId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CitizenRegistrationTrackerResult {
+  regId: string;
+  regCode: string;
+  status: CitizenRegistrationStatus;
+  adminNotes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PortalRequest {
   id: string;
   requestCode: string;

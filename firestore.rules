@@ -278,6 +278,41 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRegistrationStatus(st) {
+      return st in ['قيد المراجعة', 'تم التسجيل', 'مرفوض'];
+    }
+
+    function isValidCitizenRegistration(data) {
+      return data.keys().hasAll(['id', 'regCode', 'fullName', 'phone', 'status', 'trackerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'regCode', 'fullName', 'motherName', 'phone', 'address', 'occupation', 'education', 'notes', 'status', 'adminNotes', 'citizenUid', 'trackerId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.regCode is string && data.regCode.size() >= 5 && data.regCode.size() <= 32 && data.regCode.matches('^[A-Z0-9\\-]+$')
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
+        && (!('motherName' in data) || (data.motherName is string && data.motherName.size() <= 150))
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 120))
+        && (!('education' in data) || (data.education is string && data.education.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && isValidRegistrationStatus(data.status)
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000))
+        && (!('citizenUid' in data) || data.citizenUid == null || isValidId(data.citizenUid))
+        && isValidId(data.trackerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCitizenRegistrationTracker(data) {
+      return data.keys().hasAll(['regId', 'regCode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['regId', 'regCode', 'status', 'adminNotes', 'createdAt', 'updatedAt'])
+        && isValidId(data.regId)
+        && data.regCode is string && data.regCode.size() >= 5 && data.regCode.size() <= 32 && data.regCode.matches('^[A-Z0-9\\-]+$')
+        && isValidRegistrationStatus(data.status)
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Collection Rules
     // ---------------------------------------------------------
@@ -556,6 +591,49 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'totalChunks', 'mimeType', 'data', 'version', 'updatedAt']);
       allow delete: if isValidId(chunkId) && isAdmin();
+    }
+
+    // Citizen Registration Requests: Public submit (initial status strictly 'قيد المراجعة'), admin review/approve/delete.
+    match /citizen_registrations/{regId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(regId)
+        && isValidCitizenRegistration(incoming())
+        && incoming().id == regId
+        && incoming().status == 'قيد المراجعة'
+        && (!('citizenUid' in incoming()) || incoming().citizenUid == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(regId)
+        && isAdmin()
+        && isValidCitizenRegistration(incoming())
+        && incoming().id == existing().id
+        && incoming().regCode == existing().regCode
+        && incoming().trackerId == existing().trackerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'citizenUid', 'updatedAt']);
+      allow delete: if isValidId(regId) && isAdmin();
+    }
+
+    // Zero-PII Citizen Registration Trackers: Public get by exact SHA-256 hash ID, listing forbidden.
+    match /citizen_registration_trackers/{trackerId} {
+      allow get: if isValidId(trackerId);
+      allow list: if false;
+      allow create: if isValidId(trackerId)
+        && isValidCitizenRegistrationTracker(incoming())
+        && incoming().status == 'قيد المراجعة'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/citizen_registrations/$(incoming().regId));
+      allow update: if isValidId(trackerId)
+        && isAdmin()
+        && isValidCitizenRegistrationTracker(incoming())
+        && incoming().regId == existing().regId
+        && incoming().regCode == existing().regCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']);
+      allow delete: if isValidId(trackerId) && isAdmin();
     }
   }
 }

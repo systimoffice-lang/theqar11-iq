@@ -195,3 +195,13 @@ export async function computeInquiryRecordId(
   return `rec_${hex.slice(0, 48)}`;
 }
 
+export async function computeCitizenRegistrationTrackerId(phone: string): Promise<string> {
+  const raw = `citizen_reg:${canonicalPhone(phone)}`;
+  const bytes = new TextEncoder().encode(raw);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `regtrk_${hex.slice(0, 48)}`;
+}
+

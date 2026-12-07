@@ -1,24 +1,36 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
+  CheckCircle2,
   ClipboardList,
+  Clock3,
   LogIn,
   LogOut,
   Plus,
   RefreshCw,
+  Search,
+  UserPlus,
   Users,
+  XCircle,
 } from 'lucide-react';
 import {
   citizenSignIn,
   loadMyCitizenRequests,
+  lookupCitizenRegistrationStatus,
   signOutPortal,
+  submitCitizenRegistrationRequest,
   syncMyCitizenRequestsViaFunction,
 } from '../lib/portal-firestore';
 import type {
   CitizenProfile,
+  CitizenRegistrationTrackerResult,
   PortalRequest,
   SupportersFormSubmission,
 } from '../types/portal';
 import { RoyalSupportersForm } from './RoyalSupportersForm';
+
+type CitizenAuthMode = 'login' | 'register' | 'check';
+
+const LAST_REG_STORAGE_KEY = 'alsadiqoon_last_citizen_reg';
 
 interface Props {
   citizen: CitizenProfile | null;
@@ -41,11 +53,53 @@ export function CitizenPortalView({
   onOpenServices,
   onNotice,
 }: Props) {
+  const [authMode, setAuthMode] = useState<CitizenAuthMode>('login');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+
+  // Registration request form state
+  const [regForm, setRegForm] = useState({
+    fullName: '',
+    motherName: '',
+    phone: '',
+    address: '',
+    occupation: '',
+    education: '',
+    notes: '',
+  });
+  const [submittingReg, setSubmittingReg] = useState(false);
+  const [regError, setRegError] = useState('');
+  const [regResult, setRegResult] = useState<{
+    phone: string;
+    alreadyExists: boolean;
+    tracker: CitizenRegistrationTrackerResult;
+  } | null>(null);
+
+  // Registration status check state
+  const [checkPhone, setCheckPhone] = useState('');
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [checkError, setCheckError] = useState('');
+  const [checkedTracker, setCheckedTracker] = useState<{
+    phone: string;
+    tracker: CitizenRegistrationTrackerResult;
+  } | null>(null);
+  const [checkNotFound, setCheckNotFound] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(LAST_REG_STORAGE_KEY);
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as { phone?: string };
+      if (parsed?.phone) {
+        setCheckPhone(parsed.phone);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -86,6 +140,83 @@ export function CitizenPortalView({
     }
   };
 
+  const handleSubmitRegistration = async (e: FormEvent) => {
+    e.preventDefault();
+    if (submittingReg) return;
+    setRegError('');
+    setSubmittingReg(true);
+    try {
+      const res = await submitCitizenRegistrationRequest(regForm);
+      const savedPhone = regForm.phone.trim();
+      setRegResult({
+        phone: savedPhone,
+        alreadyExists: res.alreadyExists,
+        tracker: res.tracker,
+      });
+      setCheckPhone(savedPhone);
+      try {
+        localStorage.setItem(
+          LAST_REG_STORAGE_KEY,
+          JSON.stringify({ phone: savedPhone, regCode: res.tracker.regCode }),
+        );
+      } catch {
+        // ignore storage errors
+      }
+      if (res.alreadyExists) {
+        onNotice(`هذا الرقم مسجل مسبقاً وحالة الطلب الحالية: ${res.tracker.status}.`);
+      } else {
+        onNotice('تم إرسال طلب التسجيل الجديد بنجاح وحالته الآن قيد المراجعة.');
+        setRegForm({
+          fullName: '',
+          motherName: '',
+          phone: '',
+          address: '',
+          occupation: '',
+          education: '',
+          notes: '',
+        });
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error || '');
+      let friendly = 'تعذر إرسال طلب التسجيل. يرجى المحاولة مرة أخرى.';
+      if (msg === 'INVALID_PHONE') {
+        friendly = 'يرجى إدخال رقم هاتف صحيح (7 أرقام على الأقل).';
+      } else if (msg === 'INVALID_CITIZEN_DATA') {
+        friendly = 'يرجى كتابة الاسم الكامل بشكل صحيح (حرفان على الأقل).';
+      }
+      setRegError(friendly);
+      onNotice(friendly);
+    } finally {
+      setSubmittingReg(false);
+    }
+  };
+
+  const handleCheckRegistrationStatus = async (e: FormEvent) => {
+    e.preventDefault();
+    if (checkingStatus) return;
+    setCheckError('');
+    setCheckedTracker(null);
+    setCheckNotFound(false);
+    setCheckingStatus(true);
+    try {
+      const tracker = await lookupCitizenRegistrationStatus(checkPhone);
+      if (tracker) {
+        setCheckedTracker({ phone: checkPhone.trim(), tracker });
+      } else {
+        setCheckNotFound(true);
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      const friendly =
+        msg === 'INVALID_PHONE'
+          ? 'يرجى إدخال رقم هاتف صحيح للاستعلام.'
+          : 'تعذر التحقق من حالة التسجيل حالياً.';
+      setCheckError(friendly);
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
   const handleRefresh = async () => {
     if (!citizen || refreshing) return;
     setRefreshing(true);
@@ -106,66 +237,399 @@ export function CitizenPortalView({
     onCitizenSignedOut();
   };
 
+  const renderTrackerStatusCard = (
+    targetPhone: string,
+    tracker: CitizenRegistrationTrackerResult,
+    alreadyExistsNotice = false,
+  ) => {
+    const isRegistered = tracker.status === 'تم التسجيل';
+    const isRejected = tracker.status === 'مرفوض';
+    return (
+      <div className="result-card reg-status-card" style={{ marginTop: 18 }}>
+        <div className="result-head">
+          <strong>
+            {alreadyExistsNotice
+              ? 'حالة طلب التسجيل المسجل مسبقاً'
+              : 'تم استلام طلب التسجيل الجديد'}
+          </strong>
+          <span
+            className={`status ${
+              isRegistered
+                ? 'status-ok'
+                : isRejected
+                  ? 'status-bad'
+                  : 'status-pending'
+            }`}
+          >
+            {tracker.status}
+          </span>
+        </div>
+
+        <div className="reg-status-banner">
+          {isRegistered ? (
+            <CheckCircle2 size={22} className="reg-icon-ok" />
+          ) : isRejected ? (
+            <XCircle size={22} className="reg-icon-bad" />
+          ) : (
+            <Clock3 size={22} className="reg-icon-pending" />
+          )}
+          <div>
+            <strong>
+              {isRegistered
+                ? 'تم التسجيل والموافقة على الحساب!'
+                : isRejected
+                  ? 'تعذر قبول طلب التسجيل'
+                  : 'طلبك حالياً قيد المراجعة'}
+            </strong>
+            <p>
+              {isRegistered
+                ? 'تم إنشاء حسابك من قبل الإدارة بنجاح. عند استلام رقم الهاتف (اليوزر) والرمز السري من الإدارة اضغط على زر تسجيل الدخول لفتح ملفك الشخصي الجديد.'
+                : isRejected
+                  ? tracker.adminNotes ||
+                    'لم تتم الموافقة على هذا الطلب حالياً. يرجى مراجعة الإدارة للاستفسار.'
+                  : 'شكراً لتقديمك طلب التسجيل. تقوم الإدارة الآن بمراجعة بياناتك، وبعد اعتمادها ستظهر الحالة «تم التسجيل» وسيتم تزويدك باليوزر والرمز السري للدخول.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="result-details">
+          <span>
+            رمز طلب التسجيل
+            <strong dir="ltr" className="tabular-nums">
+              {tracker.regCode}
+            </strong>
+          </span>
+          <span>
+            رقم الهاتف المسجل
+            <strong dir="ltr" className="tabular-nums">
+              {targetPhone}
+            </strong>
+          </span>
+          <span>
+            حالة الطلب
+            <strong>{tracker.status}</strong>
+          </span>
+          <span>
+            تاريخ التقديم
+            <strong className="tabular-nums">
+              {new Date(tracker.createdAt).toLocaleDateString('ar-IQ')}
+            </strong>
+          </span>
+        </div>
+
+        {tracker.adminNotes && !isRejected && (
+          <p className="muted" style={{ marginTop: 10, marginBottom: 0 }}>
+            <b>ملاحظة الإدارة:</b> {tracker.adminNotes}
+          </p>
+        )}
+
+        {isRegistered && (
+          <button
+            type="button"
+            className="btn btn-gold"
+            style={{ width: '100%', marginTop: 14 }}
+            onClick={() => {
+              setPhone(targetPhone);
+              setAuthMode('login');
+            }}
+          >
+            <LogIn size={16} />
+            تسجيل الدخول باليوزر والرمز وفتح البروفايل
+          </button>
+        )}
+      </div>
+    );
+  };
+
   if (!citizen) {
     return (
       <main className="page container">
         <div className="page-title">
           <span className="kicker">بوابة المواطنين</span>
-          <h1>تسجيل دخول المواطن</h1>
+          <h1>
+            {authMode === 'register'
+              ? 'استمارة طلب تسجيل مواطن جديد'
+              : authMode === 'check'
+                ? 'متابعة حالة طلب التسجيل'
+                : 'تسجيل دخول المواطن'}
+          </h1>
           <p>
-            أدخل رقم هاتفك والرمز السري المُعيّن من الإدارة للوصول إلى ملفك
-            الشخصي ومتابعة طلباتك فقط.
+            {authMode === 'register'
+              ? 'املأ بياناتك لإرسال طلب فتح ملف مواطن جديد؛ سيظهر طلبك قيد المراجعة لحين اعتماده من الإدارة وتزويدك ببيانات الدخول.'
+              : authMode === 'check'
+                ? 'أدخل رقم هاتفك للتحقق مما إذا كان طلبك ما زال قيد المراجعة أو تم التسجيل وتجهيز حسابك.'
+                : 'أدخل رقم هاتفك والرمز السري المُعيّن من الإدارة للوصول إلى ملفك الشخصي ومتابعة طلباتك.'}
           </p>
         </div>
-        <div className="lookup-card login-card">
-          <div className="lookup-icon">
-            <Users size={26} />
-          </div>
-          <h2>دخول المواطنين برقم الهاتف</h2>
-          <form onSubmit={handleLogin} className="login-form">
-            <input
-              required
-              inputMode="tel"
-              dir="ltr"
-              style={{ textAlign: 'right' }}
-              autoComplete="username"
-              value={phone}
-              onChange={(e) => {
-                setPhone(e.target.value);
-                if (loginError) setLoginError('');
-              }}
-              placeholder="رقم الهاتف (مثال: 07701234567)"
-            />
-            <input
-              required
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (loginError) setLoginError('');
-              }}
-              placeholder="الرمز السري للدخول"
-            />
-            <button
-              className="btn btn-primary"
-              type="submit"
-              disabled={loading}
-            >
-              <LogIn size={17} />
-              {loading ? 'جارٍ التحقق…' : 'تسجيل الدخول'}
-            </button>
-          </form>
-          {loginError && (
-            <div className="login-error-box" role="alert">
-              {loginError}
+
+        <div className="citizen-auth-tabs" role="tablist" aria-label="خيارات بوابة المواطن">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'login'}
+            className={`citizen-auth-tab ${authMode === 'login' ? 'active' : ''}`}
+            onClick={() => setAuthMode('login')}
+          >
+            <LogIn size={16} />
+            <span>تسجيل الدخول</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'register'}
+            className={`citizen-auth-tab ${authMode === 'register' ? 'active' : ''}`}
+            onClick={() => setAuthMode('register')}
+          >
+            <UserPlus size={16} />
+            <span>طلب تسجيل جديد</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'check'}
+            className={`citizen-auth-tab ${authMode === 'check' ? 'active' : ''}`}
+            onClick={() => setAuthMode('check')}
+          >
+            <Search size={16} />
+            <span>حالة طلب التسجيل</span>
+          </button>
+        </div>
+
+        {authMode === 'login' && (
+          <div className="lookup-card login-card">
+            <div className="lookup-icon">
+              <Users size={26} />
             </div>
-          )}
-          <p className="muted" style={{ marginTop: 14 }}>
-            إذا لم تستلم رمز الدخول، يرجى مراجعة الإدارة لتعيين رمزك وتفعيل
-            حسابك.
-          </p>
-        </div>
+            <h2>دخول المواطنين برقم الهاتف</h2>
+            <form onSubmit={handleLogin} className="login-form">
+              <input
+                required
+                inputMode="tel"
+                dir="ltr"
+                style={{ textAlign: 'right' }}
+                autoComplete="username"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (loginError) setLoginError('');
+                }}
+                placeholder="رقم الهاتف (اليوزر) - مثال: 07701234567"
+              />
+              <input
+                required
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (loginError) setLoginError('');
+                }}
+                placeholder="الرمز السري للدخول"
+              />
+              <button
+                className="btn btn-primary"
+                type="submit"
+                disabled={loading}
+              >
+                <LogIn size={17} />
+                {loading ? 'جارٍ التحقق…' : 'تسجيل الدخول وفتح البروفايل'}
+              </button>
+            </form>
+            {loginError && (
+              <div className="login-error-box" role="alert">
+                {loginError}
+              </div>
+            )}
+            <div className="citizen-auth-footer-cta">
+              <p className="muted" style={{ margin: 0 }}>
+                ليس لديك حساب مواطن حتى الآن؟ قدّم استمارة التسجيل الجديد ليتم تفعيل حسابك:
+              </p>
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => setAuthMode('register')}
+              >
+                <UserPlus size={16} />
+                تقديم طلب تسجيل جديد
+              </button>
+            </div>
+          </div>
+        )}
+
+        {authMode === 'register' && (
+          <div className="lookup-card reg-request-card">
+            <div className="lookup-icon">
+              <UserPlus size={26} />
+            </div>
+            <h2>استمارة طلب تسجيل جديد للمواطنين</h2>
+            <p className="muted">
+              أدخل معلوماتك بدقة وسيصل طلبك فوراً إلى لوحة الإدارة. بعد الموافقة
+              يُكتب لك «تم التسجيل» ويُرسل إليك اليوزر والرمز لفتح ملفك الشخصي.
+            </p>
+
+            <form onSubmit={handleSubmitRegistration} className="login-form reg-form-grid">
+              <div className="form-grid-2">
+                <label className="field-label">
+                  <span>الاسم الكامل (الثلاثي أو الرباعي) *</span>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={150}
+                    value={regForm.fullName}
+                    onChange={(e) =>
+                      setRegForm((p) => ({ ...p, fullName: e.target.value }))
+                    }
+                    placeholder="اكتب اسمك الكامل"
+                  />
+                </label>
+                <label className="field-label">
+                  <span>اسم الأم</span>
+                  <input
+                    maxLength={150}
+                    value={regForm.motherName}
+                    onChange={(e) =>
+                      setRegForm((p) => ({ ...p, motherName: e.target.value }))
+                    }
+                    placeholder="اسم الأم الثلاثي (اختياري)"
+                  />
+                </label>
+                <label className="field-label">
+                  <span>رقم الهاتف (سيكون اليوزر الخاص بك) *</span>
+                  <input
+                    required
+                    inputMode="tel"
+                    dir="ltr"
+                    style={{ textAlign: 'right' }}
+                    value={regForm.phone}
+                    onChange={(e) =>
+                      setRegForm((p) => ({ ...p, phone: e.target.value }))
+                    }
+                    placeholder="0770xxxxxxx"
+                  />
+                </label>
+                <label className="field-label">
+                  <span>عنوان السكن</span>
+                  <input
+                    maxLength={300}
+                    value={regForm.address}
+                    onChange={(e) =>
+                      setRegForm((p) => ({ ...p, address: e.target.value }))
+                    }
+                    placeholder="المحافظة - القضاء - المنطقة"
+                  />
+                </label>
+                <label className="field-label">
+                  <span>المهنة / العمل</span>
+                  <input
+                    maxLength={120}
+                    value={regForm.occupation}
+                    onChange={(e) =>
+                      setRegForm((p) => ({ ...p, occupation: e.target.value }))
+                    }
+                    placeholder="كاسب / موظف / طالب / أخرى"
+                  />
+                </label>
+                <label className="field-label">
+                  <span>التحصيل الدراسي</span>
+                  <input
+                    maxLength={120}
+                    value={regForm.education}
+                    onChange={(e) =>
+                      setRegForm((p) => ({ ...p, education: e.target.value }))
+                    }
+                    placeholder="ابتدائية / متوسطة / إعدادية / جامعي"
+                  />
+                </label>
+              </div>
+
+              <label className="field-label">
+                <span>ملاحظات إضافية (اختياري)</span>
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={regForm.notes}
+                  onChange={(e) =>
+                    setRegForm((p) => ({ ...p, notes: e.target.value }))
+                  }
+                  placeholder="أي تفاصيل أخرى تود إضافتها لطلب التسجيل..."
+                />
+              </label>
+
+              {regError && (
+                <div className="login-error-box" role="alert">
+                  {regError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-gold"
+                disabled={submittingReg}
+              >
+                <UserPlus size={17} />
+                {submittingReg ? 'جارٍ إرسال الطلب…' : 'إرسال طلب التسجيل الجديد'}
+              </button>
+            </form>
+
+            {regResult &&
+              renderTrackerStatusCard(
+                regResult.phone,
+                regResult.tracker,
+                regResult.alreadyExists,
+              )}
+          </div>
+        )}
+
+        {authMode === 'check' && (
+          <div className="lookup-card reg-request-card">
+            <div className="lookup-icon">
+              <Search size={26} />
+            </div>
+            <h2>تحقق من حالة طلب التسجيل</h2>
+            <p className="muted">
+              أدخل رقم الهاتف الذي قدّمت به طلب التسجيل لمعرفة هل الطلب ما زال
+              «قيد المراجعة» أم «تم التسجيل».
+            </p>
+            <form onSubmit={handleCheckRegistrationStatus} className="lookup-row">
+              <input
+                required
+                inputMode="tel"
+                dir="ltr"
+                style={{ textAlign: 'right' }}
+                value={checkPhone}
+                onChange={(e) => {
+                  setCheckPhone(e.target.value);
+                  if (checkError) setCheckError('');
+                }}
+                placeholder="رقم الهاتف المسجل في الطلب (مثال: 07701234567)"
+              />
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={checkingStatus}
+              >
+                <Search size={17} />
+                {checkingStatus ? 'جارٍ التحقق…' : 'فحص الحالة'}
+              </button>
+            </form>
+
+            {checkError && (
+              <div className="login-error-box" role="alert" style={{ marginTop: 12 }}>
+                {checkError}
+              </div>
+            )}
+
+            {checkedTracker &&
+              renderTrackerStatusCard(checkedTracker.phone, checkedTracker.tracker, true)}
+
+            {checkNotFound && !checkingStatus && (
+              <div className="login-error-box" style={{ marginTop: 14 }}>
+                لم يتم العثور على طلب تسجيل مسجل برقم الهاتف هذا. يمكنك تقديم طلب
+                تسجيل جديد من تبويب «طلب تسجيل جديد».
+              </div>
+            )}
+          </div>
+        )}
       </main>
     );
   }
