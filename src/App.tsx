@@ -951,6 +951,8 @@ export default function App() {
         <CitizenPortalView
           citizen={citizenProfile}
           requests={citizenRequests}
+          services={services.filter((s) => s.active)}
+          onSelectService={(svc) => setActiveService(svc)}
           onCitizenSignedIn={(profile, reqs) => {
             setCitizenProfile(profile);
             setCitizenRequests(reqs);

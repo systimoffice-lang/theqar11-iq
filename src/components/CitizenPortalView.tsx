@@ -1,15 +1,28 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  ArrowUpLeft,
+  Briefcase,
+  CalendarDays,
   CheckCircle2,
   ClipboardList,
   Clock3,
+  Crown,
   Eye,
   EyeOff,
+  FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  HeartHandshake,
+  Home,
   LogIn,
   LogOut,
+  MessageSquareText,
+  Phone,
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
+  UserCheck,
   UserPlus,
   Users,
   XCircle,
@@ -26,17 +39,30 @@ import type {
   CitizenProfile,
   CitizenRegistrationTrackerResult,
   PortalRequest,
+  PortalService,
   SupportersFormSubmission,
 } from '../types/portal';
+import { ServiceIcon } from './IconResolver';
+import { RoyalSubmittedFormDossier } from './RoyalSubmittedFormDossier';
 import { RoyalSupportersForm } from './RoyalSupportersForm';
 
 type CitizenAuthMode = 'login' | 'register' | 'check';
+type CitizenProfileTab = 'services' | 'forms' | 'identity';
+type CitizenFormsSubTab = 'supporters' | 'submitted';
+type ServiceStatusFilter =
+  | 'الكل'
+  | 'قيد المراجعة'
+  | 'قيد التدقيق'
+  | 'مقبول / مكتمل'
+  | 'مرفوض';
 
 const LAST_REG_STORAGE_KEY = 'alsadiqoon_last_citizen_reg';
 
 interface Props {
   citizen: CitizenProfile | null;
   requests: PortalRequest[];
+  services?: PortalService[];
+  onSelectService?: (service: PortalService) => void;
   onCitizenSignedIn: (profile: CitizenProfile, reqs: PortalRequest[]) => void;
   onCitizenSignedOut: () => void;
   onRequestsRefreshed: (reqs: PortalRequest[]) => void;
@@ -45,9 +71,21 @@ interface Props {
   onNotice: (msg: string) => void;
 }
 
+function getCitizenInitials(fullName: string): string {
+  const parts = fullName
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'م';
+  if (parts.length === 1) return parts[0].slice(0, 1);
+  return `${parts[0].slice(0, 1)} ${parts[1].slice(0, 1)}`;
+}
+
 export function CitizenPortalView({
   citizen,
   requests,
+  services = [],
+  onSelectService,
   onCitizenSignedIn,
   onCitizenSignedOut,
   onRequestsRefreshed,
@@ -62,6 +100,14 @@ export function CitizenPortalView({
   const [loading, setLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+
+  // Signed-in workspace navigation state
+  const [profileTab, setProfileTab] = useState<CitizenProfileTab>('services');
+  const [formsSubTab, setFormsSubTab] = useState<CitizenFormsSubTab>('supporters');
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const [serviceSearch, setServiceSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<ServiceStatusFilter>('الكل');
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
 
   // Registration request form state
   const [regForm, setRegForm] = useState({
@@ -103,6 +149,76 @@ export function CitizenPortalView({
       // ignore storage errors
     }
   }, []);
+
+  // Keep selected submitted request valid when requests list updates
+  useEffect(() => {
+    if (requests.length === 0) {
+      setSelectedRequestId(null);
+      return;
+    }
+    if (!selectedRequestId || !requests.some((r) => r.id === selectedRequestId)) {
+      setSelectedRequestId(requests[0].id);
+    }
+  }, [requests, selectedRequestId]);
+
+  const serviceLookup = useMemo(() => {
+    const map = new Map<string, PortalService>();
+    for (const s of services) {
+      map.set(s.id, s);
+    }
+    return map;
+  }, [services]);
+
+  const requestStats = useMemo(() => {
+    let approved = 0;
+    let pending = 0;
+    let rejected = 0;
+    for (const r of requests) {
+      if (r.status === 'مقبول' || r.status === 'مكتمل') {
+        approved += 1;
+      } else if (r.status === 'مرفوض') {
+        rejected += 1;
+      } else {
+        pending += 1;
+      }
+    }
+    return {
+      total: requests.length,
+      approved,
+      pending,
+      rejected,
+    };
+  }, [requests]);
+
+  const filteredRequests = useMemo(() => {
+    const query = serviceSearch.trim().toLowerCase();
+    return requests.filter((r) => {
+      if (statusFilter === 'مقبول / مكتمل') {
+        if (r.status !== 'مقبول' && r.status !== 'مكتمل') return false;
+      } else if (statusFilter !== 'الكل' && r.status !== statusFilter) {
+        return false;
+      }
+      if (!query) return true;
+      const fieldText = Object.values(r.fields || {})
+        .join(' ')
+        .toLowerCase();
+      return (
+        r.requestCode.toLowerCase().includes(query) ||
+        r.serviceTitle.toLowerCase().includes(query) ||
+        (r.adminNotes || '').toLowerCase().includes(query) ||
+        fieldText.includes(query)
+      );
+    });
+  }, [requests, serviceSearch, statusFilter]);
+
+  const handleInspectRequestForm = (req: PortalRequest) => {
+    setSelectedRequestId(req.id);
+    setFormsSubTab('submitted');
+    setProfileTab('forms');
+    requestAnimationFrame(() => {
+      workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -227,7 +343,7 @@ export function CitizenPortalView({
       await syncMyCitizenRequestsViaFunction();
       const latest = await loadMyCitizenRequests(citizen.uid);
       onRequestsRefreshed(latest);
-      onNotice('تم تحديث قائمة طلباتك.');
+      onNotice('تم تحديث قائمة خدماتك واستماراتك.');
     } catch {
       onNotice('تعذر تحديث الطلبات حالياً.');
     } finally {
@@ -648,129 +764,647 @@ export function CitizenPortalView({
     );
   }
 
+  const joinedDate = citizen.createdAt
+    ? new Date(citizen.createdAt).toLocaleDateString('ar-IQ', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      })
+    : '—';
+
+  const activeFormRequest =
+    requests.find((r) => r.id === selectedRequestId) || requests[0] || null;
+  const formsCount = (citizen.supportersForm ? 1 : 0) + requests.length;
+
   return (
-    <main className="page container">
-      <div className="page-title">
-        <span className="kicker">الملف الشخصي للمواطن</span>
-        <h1>مرحباً، {citizen.fullName}</h1>
-        <p>
-          هذه الصفحة خاصة بحسابك وتعرض معلوماتك وطلباتك المسجلة برقم هاتفك
-          فقط.
-        </p>
-      </div>
-
-      <div className="admin-content">
-        <div className="editor-card">
-          <div className="admin-title" style={{ marginBottom: 8 }}>
-            <h3>معلوماتي الشخصية</h3>
-            <span className="status status-ok">{citizen.status}</span>
-          </div>
-          <div className="profile-details">
-            <p>
-              <b>الاسم الكامل:</b> {citizen.fullName || '—'}
-            </p>
-            <p>
-              <b>اسم الأم:</b> {citizen.motherName || '—'}
-            </p>
-            <p>
-              <b>رقم الهاتف:</b>{' '}
-              <span className="tabular-nums">{citizen.phone || '—'}</span>
-            </p>
-            <p>
-              <b>العنوان:</b> {citizen.address || '—'}
-            </p>
-            <p>
-              <b>المهنة:</b> {citizen.occupation || '—'}
-            </p>
-            <p>
-              <b>التحصيل الدراسي:</b> {citizen.education || '—'}
-            </p>
-            <p>
-              <b>ملاحظات:</b> {citizen.notes || '—'}
-            </p>
-            <p>
-              <b>استمارة المحبين:</b>{' '}
-              <span
-                className={`status ${citizen.supportersForm ? 'status-ok' : 'status-pending'}`}
-              >
-                {citizen.supportersForm ? 'مكتملة ومحفوظة' : 'بانتظار التعبئة'}
+    <main className="page container citizen-profile-page">
+      {/* Sovereign Citizen Profile Header Banner */}
+      <section className="citizen-hero-banner" aria-label="ملخص الملف الشخصي للمواطن">
+        <div className="citizen-hero-top">
+          <div className="citizen-hero-identity">
+            <div className="citizen-monogram" aria-hidden="true">
+              <span>{getCitizenInitials(citizen.fullName)}</span>
+            </div>
+            <div className="citizen-hero-copy">
+              <span className="citizen-hero-kicker">
+                الملف الشخصي المعتمد للمواطن · حركة الصادقون - مجموعة المركز
               </span>
-            </p>
+              <h1>{citizen.fullName}</h1>
+              <p className="citizen-hero-meta">
+                <span>
+                  رقم الهاتف:{' '}
+                  <strong dir="ltr" className="tabular-nums">
+                    {citizen.phone}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  حالة الحساب: <strong>{citizen.status}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  تاريخ التسجيل: <strong className="tabular-nums">{joinedDate}</strong>
+                </span>
+              </p>
+            </div>
           </div>
-        </div>
 
-        <RoyalSupportersForm
-          citizen={citizen}
-          onUpdated={onSupportersFormSaved}
-          onNotice={onNotice}
-        />
-
-        <div className="admin-title" style={{ marginTop: 8 }}>
-          <h2>طلباتي ومعاملاتي ({requests.length.toLocaleString('ar-IQ')})</h2>
-          <div className="editor-actions">
+          <div className="citizen-hero-actions no-print">
             <button
               type="button"
-              className="btn btn-light"
+              className="btn citizen-btn-ghost"
               onClick={() => void handleRefresh()}
               disabled={refreshing}
             >
               <RefreshCw size={15} />
-              {refreshing ? 'جارٍ التحديث…' : 'تحديث'}
+              <span>{refreshing ? 'جارٍ التحديث…' : 'تحديث السجل'}</span>
             </button>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-gold"
               onClick={onOpenServices}
             >
               <Plus size={15} />
-              تقديم طلب جديد
+              <span>تقديم خدمة جديدة</span>
             </button>
             <button
               type="button"
-              className="btn btn-light"
+              className="btn citizen-btn-ghost"
               onClick={() => void handleLogout()}
             >
               <LogOut size={15} />
-              تسجيل الخروج
+              <span>خروج</span>
             </button>
           </div>
         </div>
 
-        {requests.length === 0 ? (
-          <div className="empty-state">
-            <ClipboardList size={32} />
-            <p>لا توجد طلبات مرتبطة برقم هاتفك حالياً.</p>
+        {/* 4-column hairline summary bar */}
+        <div className="citizen-kpi-strip">
+          <div className="citizen-kpi-cell">
+            <span>إجمالي الخدمات المقدمة</span>
+            <strong className="tabular-nums">
+              {requestStats.total.toLocaleString('ar-IQ')}
+            </strong>
           </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>رقم الطلب</th>
-                  <th>الخدمة</th>
-                  <th>تاريخ التقديم</th>
-                  <th>الحالة</th>
-                  <th>ملاحظات الإدارة</th>
-                </tr>
-              </thead>
-              <tbody>
-                {requests.map((r) => (
-                  <tr key={r.id}>
-                    <td className="tabular-nums font-bold">{r.requestCode}</td>
-                    <td>{r.serviceTitle}</td>
-                    <td className="tabular-nums">
-                      {new Date(r.createdAt).toLocaleDateString('ar-IQ')}
-                    </td>
-                    <td>
-                      <span className={`status status-${statusSlug(r.status)}`}>
-                        {r.status}
-                      </span>
-                    </td>
-                    <td>{r.adminNotes || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="citizen-kpi-cell">
+            <span>المقبولة والمكتملة</span>
+            <strong className="tabular-nums">
+              {requestStats.approved.toLocaleString('ar-IQ')}
+            </strong>
+          </div>
+          <div className="citizen-kpi-cell">
+            <span>قيد المراجعة والتدقيق</span>
+            <strong className="tabular-nums">
+              {requestStats.pending.toLocaleString('ar-IQ')}
+            </strong>
+          </div>
+          <div className="citizen-kpi-cell">
+            <span>استمارة المحبين الملكية</span>
+            <strong>
+              {citizen.supportersForm ? 'مكتملة وموثقة' : 'بانتظار التعبئة'}
+            </strong>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Segmented Workspace Tabs */}
+      <div ref={workspaceRef} className="citizen-workspace">
+        <div
+          className="citizen-workspace-tabs no-print"
+          role="tablist"
+          aria-label="أقسام الملف الشخصي للمواطن"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={profileTab === 'services'}
+            className={`citizen-workspace-tab ${profileTab === 'services' ? 'active' : ''}`}
+            onClick={() => setProfileTab('services')}
+          >
+            <ClipboardList size={17} />
+            <span>الخدمات المقدمة</span>
+            <span className="citizen-tab-count tabular-nums">
+              {requests.length.toLocaleString('ar-IQ')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={profileTab === 'forms'}
+            className={`citizen-workspace-tab ${profileTab === 'forms' ? 'active' : ''}`}
+            onClick={() => setProfileTab('forms')}
+          >
+            <FileSpreadsheet size={17} />
+            <span>الاستمارات الرسمية</span>
+            <span className="citizen-tab-count tabular-nums">
+              {formsCount.toLocaleString('ar-IQ')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={profileTab === 'identity'}
+            className={`citizen-workspace-tab ${profileTab === 'identity' ? 'active' : ''}`}
+            onClick={() => setProfileTab('identity')}
+          >
+            <UserCheck size={17} />
+            <span>البيانات الشخصية</span>
+          </button>
+        </div>
+
+        {/* ==================== TAB 1: SUBMITTED SERVICES ==================== */}
+        {profileTab === 'services' && (
+          <div className="citizen-tab-panel" role="tabpanel">
+            <div className="citizen-section-header">
+              <div>
+                <h2>سجل الخدمات المقدّمة</h2>
+                <p>
+                  متابعة طلبات الخدمات الإلكترونية الخاصة بك وحالات المراجعة، مع إمكانية فتح الاستمارة الرسمية لكل خدمة.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline-dark"
+                onClick={() => {
+                  setFormsSubTab('submitted');
+                  setProfileTab('forms');
+                }}
+              >
+                <FileText size={15} />
+                <span>استعراض جميع الاستمارات</span>
+              </button>
+            </div>
+
+            {requests.length > 0 && (
+              <div className="citizen-services-toolbar">
+                <div className="citizen-search-box">
+                  <Search size={16} />
+                  <input
+                    type="search"
+                    value={serviceSearch}
+                    onChange={(e) => setServiceSearch(e.target.value)}
+                    placeholder="ابحث برقم الطلب أو اسم الخدمة أو التفاصيل..."
+                  />
+                </div>
+                <div className="citizen-status-filters" role="group" aria-label="تصفية حسب الحالة">
+                  {(
+                    [
+                      'الكل',
+                      'قيد المراجعة',
+                      'قيد التدقيق',
+                      'مقبول / مكتمل',
+                      'مرفوض',
+                    ] as ServiceStatusFilter[]
+                  ).map((statusOption) => (
+                    <button
+                      key={statusOption}
+                      type="button"
+                      className={`citizen-filter-btn ${statusFilter === statusOption ? 'active' : ''}`}
+                      onClick={() => setStatusFilter(statusOption)}
+                    >
+                      {statusOption}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {requests.length === 0 ? (
+              <div className="citizen-empty-card">
+                <ClipboardList size={34} />
+                <h3>لا توجد خدمات مقدمة برقم هاتفك حتى الآن</h3>
+                <p>
+                  يمكنك التقديم على أي خدمة إلكترونية متاحة أدناه وستظهر معاملتك واستمارتها هنا فوراً.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={onOpenServices}
+                >
+                  <Plus size={16} />
+                  استعراض وتقديم خدمة الآن
+                </button>
+              </div>
+            ) : filteredRequests.length === 0 ? (
+              <div className="citizen-empty-card">
+                <Search size={30} />
+                <h3>لا توجد نتائج مطابقة للبحث الحالي</h3>
+                <p>جرّب تغيير عبارة البحث أو إزالة فلتر الحالة.</p>
+                <button
+                  type="button"
+                  className="btn btn-outline-dark"
+                  onClick={() => {
+                    setServiceSearch('');
+                    setStatusFilter('الكل');
+                  }}
+                >
+                  عرض جميع الخدمات ({requests.length.toLocaleString('ar-IQ')})
+                </button>
+              </div>
+            ) : (
+              <div className="citizen-service-list">
+                {filteredRequests.map((req) => {
+                  const matchedSvc = serviceLookup.get(req.serviceId);
+                  const previewFields = Object.entries(req.fields || {})
+                    .filter(([, val]) => String(val ?? '').trim().length > 0)
+                    .slice(0, 3);
+                  return (
+                    <article key={req.id} className="citizen-service-row">
+                      <div className="citizen-service-row-main">
+                        <div className="citizen-service-icon">
+                          {matchedSvc?.iconName ? (
+                            <ServiceIcon name={matchedSvc.iconName} size={21} />
+                          ) : (
+                            <FileSpreadsheet size={21} />
+                          )}
+                        </div>
+
+                        <div className="citizen-service-info">
+                          <div className="citizen-service-title-line">
+                            <h3>{req.serviceTitle}</h3>
+                            <span className={`status status-${statusSlug(req.status)}`}>
+                              {req.status}
+                            </span>
+                          </div>
+
+                          <div className="citizen-service-meta">
+                            <span>
+                              رقم المرجع:{' '}
+                              <strong dir="ltr" className="tabular-nums">
+                                {req.requestCode}
+                              </strong>
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">
+                              التقديم: {new Date(req.createdAt).toLocaleDateString('ar-IQ')}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">
+                              الحقول المعبأة:{' '}
+                              {Object.keys(req.fields || {}).length.toLocaleString('ar-IQ')}
+                            </span>
+                          </div>
+
+                          {previewFields.length > 0 && (
+                            <p className="citizen-service-preview">
+                              {previewFields.map(([label, val], idx) => (
+                                <span key={label}>
+                                  {idx > 0 && <span aria-hidden="true"> · </span>}
+                                  <b>{label}:</b> {val}
+                                </span>
+                              ))}
+                            </p>
+                          )}
+
+                          {req.adminNotes && (
+                            <div className="citizen-service-admin-note">
+                              <MessageSquareText size={14} />
+                              <span>
+                                <b>رد الإدارة:</b> {req.adminNotes}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="citizen-service-row-action">
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          onClick={() => handleInspectRequestForm(req)}
+                        >
+                          <FileText size={15} />
+                          <span>عرض الاستمارة والوثيقة</span>
+                          <ArrowUpLeft size={15} />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Quick launch available electronic services */}
+            {services.length > 0 && (
+              <section className="citizen-available-services">
+                <div className="citizen-section-header">
+                  <div>
+                    <h3>التقديم المباشر على الخدمات المتاحة</h3>
+                    <p>اختر الخدمة المطلوبة لتعبئة استمارتها وربطها مباشرة بملفك الشخصي.</p>
+                  </div>
+                </div>
+                <div className="citizen-quick-services-grid">
+                  {services.map((svc) => (
+                    <div key={svc.id} className="citizen-quick-service-card">
+                      <div className="citizen-quick-service-top">
+                        <div className="citizen-service-icon">
+                          <ServiceIcon name={svc.iconName} size={20} />
+                        </div>
+                        <div>
+                          <strong>{svc.title}</strong>
+                          <small className="tabular-nums">
+                            {svc.fields.length.toLocaleString('ar-IQ')} حقول رسمية
+                          </small>
+                        </div>
+                      </div>
+                      <p>{svc.desc}</p>
+                      <button
+                        type="button"
+                        className="btn btn-outline-dark"
+                        onClick={() =>
+                          onSelectService ? onSelectService(svc) : onOpenServices()
+                        }
+                      >
+                        <Plus size={14} />
+                        <span>تقديم هذه الخدمة</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 2: OFFICIAL FORMS ==================== */}
+        {profileTab === 'forms' && (
+          <div className="citizen-tab-panel" role="tabpanel">
+            <div className="citizen-forms-switcher no-print">
+              <button
+                type="button"
+                className={`citizen-forms-switch-btn ${formsSubTab === 'supporters' ? 'active' : ''}`}
+                onClick={() => setFormsSubTab('supporters')}
+              >
+                <Crown size={17} />
+                <div>
+                  <strong>استمارة المحبين والمؤيدين الملكية</strong>
+                  <small>
+                    {citizen.supportersForm
+                      ? 'الوثيقة معتمدة ومحفوظة في ملفك'
+                      : 'بانتظار تعبئة البيانات والاعتماد'}
+                  </small>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className={`citizen-forms-switch-btn ${formsSubTab === 'submitted' ? 'active' : ''}`}
+                onClick={() => setFormsSubTab('submitted')}
+              >
+                <FileSpreadsheet size={17} />
+                <div>
+                  <strong>
+                    استمارات الخدمات المقدّمة ({requests.length.toLocaleString('ar-IQ')})
+                  </strong>
+                  <small>استعراض وطباعة كل استمارة خدمة بصيغتها الرسمية</small>
+                </div>
+              </button>
+            </div>
+
+            {formsSubTab === 'supporters' ? (
+              <RoyalSupportersForm
+                citizen={citizen}
+                onUpdated={onSupportersFormSaved}
+                onNotice={onNotice}
+              />
+            ) : requests.length === 0 || !activeFormRequest ? (
+              <div className="citizen-empty-card">
+                <FileSpreadsheet size={36} />
+                <h3>لا توجد استمارات خدمات مقدّمة بعد</h3>
+                <p>
+                  عند تقديم أي خدمة إلكترونية ستظهر استمارتها الرسمية كاملة هنا مع إمكانية المراجعة والطباعة.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setProfileTab('services')}
+                >
+                  <Plus size={16} />
+                  الانتقال لتقديم خدمة جديدة
+                </button>
+              </div>
+            ) : (
+              <div className="citizen-forms-split">
+                <aside
+                  className="citizen-forms-index no-print"
+                  aria-label="قائمة استمارات الخدمات المقدمة"
+                >
+                  <div className="citizen-forms-index-head">
+                    <strong>فهرس الاستمارات المقدّمة</strong>
+                    <span className="tabular-nums">
+                      {requests.length.toLocaleString('ar-IQ')} وثيقة
+                    </span>
+                  </div>
+                  <div className="citizen-forms-index-list">
+                    {requests.map((req) => {
+                      const isActive = req.id === activeFormRequest.id;
+                      const matchedSvc = serviceLookup.get(req.serviceId);
+                      return (
+                        <button
+                          key={req.id}
+                          type="button"
+                          className={`citizen-forms-index-item ${isActive ? 'active' : ''}`}
+                          onClick={() => setSelectedRequestId(req.id)}
+                        >
+                          <div className="citizen-forms-index-icon">
+                            {matchedSvc?.iconName ? (
+                              <ServiceIcon name={matchedSvc.iconName} size={17} />
+                            ) : (
+                              <FileText size={17} />
+                            )}
+                          </div>
+                          <div className="citizen-forms-index-copy">
+                            <strong>{req.serviceTitle}</strong>
+                            <div className="citizen-forms-index-meta">
+                              <span dir="ltr" className="tabular-nums">
+                                {req.requestCode}
+                              </span>
+                              <span>·</span>
+                              <span className="tabular-nums">
+                                {new Date(req.createdAt).toLocaleDateString('ar-IQ')}
+                              </span>
+                            </div>
+                          </div>
+                          <span className={`status status-${statusSlug(req.status)}`}>
+                            {req.status}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </aside>
+
+                <div className="citizen-forms-stage">
+                  <RoyalSubmittedFormDossier
+                    request={activeFormRequest}
+                    service={serviceLookup.get(activeFormRequest.serviceId)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 3: PERSONAL IDENTITY DOSSIER ==================== */}
+        {profileTab === 'identity' && (
+          <div className="citizen-tab-panel" role="tabpanel">
+            <section className="royal-card citizen-identity-dossier">
+              <div className="royal-card-frame" />
+              <div className="royal-card-head">
+                <div className="royal-crest">
+                  <ShieldCheck size={26} />
+                </div>
+                <div className="royal-head-text">
+                  <span className="royal-org">
+                    حركة الصادقون - مجموعة المركز · السجل الشخصي المعتمد
+                  </span>
+                  <h3>البيانات الشخصية للمواطن</h3>
+                </div>
+                <div className="royal-serial">
+                  <span>حالة الحساب</span>
+                  <strong>{citizen.status}</strong>
+                </div>
+              </div>
+
+              <div className="royal-card-body">
+                <div className="royal-ledger-section">
+                  <div className="royal-ledger-head">
+                    <span>١</span>
+                    <h4>معلومات الهوية والتواصل</h4>
+                  </div>
+                  <div className="royal-ledger-grid">
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <UserCheck size={14} />
+                        <span>الاسم الكامل</span>
+                      </div>
+                      <div className="royal-ledger-val">{citizen.fullName || '—'}</div>
+                    </div>
+
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <HeartHandshake size={14} />
+                        <span>اسم الأم</span>
+                      </div>
+                      <div className="royal-ledger-val">{citizen.motherName || '—'}</div>
+                    </div>
+
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <Phone size={14} />
+                        <span>رقم الهاتف (اليوزر)</span>
+                      </div>
+                      <div
+                        className="royal-ledger-val tabular-nums"
+                        dir="ltr"
+                        style={{ textAlign: 'right' }}
+                      >
+                        {citizen.phone || '—'}
+                      </div>
+                    </div>
+
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <CalendarDays size={14} />
+                        <span>تاريخ إنشاء الملف</span>
+                      </div>
+                      <div className="royal-ledger-val tabular-nums">{joinedDate}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="royal-ledger-section">
+                  <div className="royal-ledger-head">
+                    <span>٢</span>
+                    <h4>السكن والعمل والتحصيل الدراسي</h4>
+                  </div>
+                  <div className="royal-ledger-grid">
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <Home size={14} />
+                        <span>عنوان السكن</span>
+                      </div>
+                      <div className="royal-ledger-val">{citizen.address || '—'}</div>
+                    </div>
+
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <Briefcase size={14} />
+                        <span>المهنة / العمل</span>
+                      </div>
+                      <div className="royal-ledger-val">{citizen.occupation || '—'}</div>
+                    </div>
+
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <GraduationCap size={14} />
+                        <span>التحصيل الدراسي</span>
+                      </div>
+                      <div className="royal-ledger-val">{citizen.education || '—'}</div>
+                    </div>
+
+                    <div className="royal-ledger-item">
+                      <div className="royal-ledger-label">
+                        <Crown size={14} />
+                        <span>حالة استمارة المحبين</span>
+                      </div>
+                      <div className="royal-ledger-val">
+                        {citizen.supportersForm ? 'مكتملة وموثقة' : 'بانتظار التعبئة'}
+                      </div>
+                    </div>
+
+                    {citizen.notes && (
+                      <div className="royal-ledger-item royal-ledger-item-wide">
+                        <div className="royal-ledger-label">
+                          <MessageSquareText size={14} />
+                          <span>ملاحظات الملف</span>
+                        </div>
+                        <div
+                          className="royal-ledger-val"
+                          style={{ fontSize: 13.5, lineHeight: 1.8 }}
+                        >
+                          {citizen.notes}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="royal-card-foot no-print">
+                <span className="royal-verified-sign">
+                  <ShieldCheck size={15} />
+                  للتعديل على البيانات الأساسية يرجى تحديث استمارة المحبين أو مراجعة الإدارة
+                </span>
+                <div className="royal-foot-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline-dark"
+                    onClick={() => setProfileTab('services')}
+                  >
+                    <ClipboardList size={15} />
+                    <span>مراجعة الخدمات المقدمة</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() => {
+                      setFormsSubTab('supporters');
+                      setProfileTab('forms');
+                    }}
+                  >
+                    <Crown size={15} />
+                    <span>
+                      {citizen.supportersForm
+                        ? 'عرض استمارة المحبين الملكية'
+                        : 'تعبئة استمارة المحبين'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
         )}
       </div>

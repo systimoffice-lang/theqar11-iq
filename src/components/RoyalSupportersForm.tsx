@@ -154,6 +154,26 @@ export function RoyalSupportersForm({
     );
   }
 
+  // Live completeness calculation (13 configurable fields)
+  const trackedFieldValues = [
+    form.fullName,
+    form.motherName,
+    form.birthYear,
+    form.altPhone,
+    form.governorate,
+    form.district,
+    form.address,
+    form.nearestPoint,
+    form.occupation,
+    form.education,
+    form.voterCardStatus,
+    form.voterCenterName,
+    form.familySupportersCount,
+  ];
+  const filledCount = trackedFieldValues.filter((v) => String(v || '').trim().length > 0).length;
+  const totalTracked = trackedFieldValues.length;
+  const completionPct = Math.round((filledCount / totalTracked) * 100);
+
   return (
     <section
       className="royal-card royal-supporters-card"
@@ -191,130 +211,167 @@ export function RoyalSupportersForm({
                 {existingForm.governorate} · {existingForm.district} ·{' '}
                 تاريخ الاعتماد:{' '}
                 <span className="tabular-nums">
-                  {new Date(existingForm.submittedAt).toLocaleDateString('ar-IQ')}
+                  {new Date(existingForm.submittedAt).toLocaleDateString('ar-IQ', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric',
+                  })}
                 </span>
               </p>
             </div>
 
-            <div className="royal-details-grid">
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <UserCheck size={14} />
-                  <span>اسم الأم الثلاثي</span>
-                </div>
-                <div className="royal-field-value">
-                  {existingForm.motherName || '—'}
-                </div>
+            {/* Section 1: Identity & Contact */}
+            <div className="royal-ledger-section">
+              <div className="royal-ledger-head">
+                <span>١</span>
+                <h4>الهوية الشخصية وأرقام التواصل</h4>
               </div>
+              <div className="royal-ledger-grid">
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <UserCheck size={14} />
+                    <span>اسم الأم الثلاثي</span>
+                  </div>
+                  <div className="royal-ledger-val">
+                    {existingForm.motherName || '—'}
+                  </div>
+                </div>
 
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <Award size={14} />
-                  <span>سنة التولد</span>
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <Award size={14} />
+                    <span>سنة التولد</span>
+                  </div>
+                  <div className="royal-ledger-val tabular-nums">
+                    {existingForm.birthYear || '—'}
+                  </div>
                 </div>
-                <div className="royal-field-value tabular-nums">
-                  {existingForm.birthYear || '—'}
-                </div>
-              </div>
 
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <Phone size={14} />
-                  <span>رقم الهاتف الأساسي</span>
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <Phone size={14} />
+                    <span>رقم الهاتف الأساسي</span>
+                  </div>
+                  <div
+                    className="royal-ledger-val tabular-nums"
+                    dir="ltr"
+                    style={{ textAlign: 'right' }}
+                  >
+                    {existingForm.phone}
+                  </div>
                 </div>
-                <div className="royal-field-value tabular-nums" dir="ltr" style={{ textAlign: 'right' }}>
-                  {existingForm.phone}
-                </div>
-              </div>
 
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <Phone size={14} />
-                  <span>رقم هاتف بديل</span>
-                </div>
-                <div className="royal-field-value tabular-nums" dir="ltr" style={{ textAlign: 'right' }}>
-                  {existingForm.altPhone || '—'}
-                </div>
-              </div>
-
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <MapPin size={14} />
-                  <span>المحافظة والقضاء / الناحية</span>
-                </div>
-                <div className="royal-field-value">
-                  {existingForm.governorate} — {existingForm.district}
-                </div>
-              </div>
-
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <Home size={14} />
-                  <span>عنوان السكن وأقرب نقطة دالة</span>
-                </div>
-                <div className="royal-field-value">
-                  {existingForm.address}
-                  {existingForm.nearestPoint
-                    ? ` (${existingForm.nearestPoint})`
-                    : ''}
-                </div>
-              </div>
-
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <Briefcase size={14} />
-                  <span>المهنة / الوظيفة</span>
-                </div>
-                <div className="royal-field-value">
-                  {existingForm.occupation || '—'}
-                </div>
-              </div>
-
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <GraduationCap size={14} />
-                  <span>التحصيل الدراسي</span>
-                </div>
-                <div className="royal-field-value">
-                  {existingForm.education || '—'}
-                </div>
-              </div>
-
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <ShieldCheck size={14} />
-                  <span>بطاقة الناخب البايومترية</span>
-                </div>
-                <div className="royal-field-value">
-                  {existingForm.voterCardStatus}
-                  {existingForm.voterCenterName
-                    ? ` · ${existingForm.voterCenterName}`
-                    : ''}
-                </div>
-              </div>
-
-              <div className="royal-field-cell">
-                <div className="royal-field-label">
-                  <Users size={14} />
-                  <span>عدد أفراد العائلة المؤيدين</span>
-                </div>
-                <div className="royal-field-value tabular-nums">
-                  {existingForm.familySupportersCount || '—'}
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <Phone size={14} />
+                    <span>رقم هاتف بديل</span>
+                  </div>
+                  <div
+                    className="royal-ledger-val tabular-nums"
+                    dir="ltr"
+                    style={{ textAlign: 'right' }}
+                  >
+                    {existingForm.altPhone || '—'}
+                  </div>
                 </div>
               </div>
             </div>
 
-            {existingForm.notes && (
-              <div className="royal-field-cell" style={{ marginBottom: 20 }}>
-                <div className="royal-field-label">
-                  <HeartHandshake size={14} />
-                  <span>ملاحظات ومقترحات المواطن</span>
+            {/* Section 2: Residence, Occupation & Education */}
+            <div className="royal-ledger-section">
+              <div className="royal-ledger-head">
+                <span>٢</span>
+                <h4>السكن والعمل والتحصيل الدراسي</h4>
+              </div>
+              <div className="royal-ledger-grid">
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <MapPin size={14} />
+                    <span>المحافظة والقضاء / الناحية</span>
+                  </div>
+                  <div className="royal-ledger-val">
+                    {existingForm.governorate} — {existingForm.district}
+                  </div>
                 </div>
-                <div className="royal-field-value" style={{ fontSize: 13 }}>
-                  {existingForm.notes}
+
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <Home size={14} />
+                    <span>عنوان السكن وأقرب نقطة دالة</span>
+                  </div>
+                  <div className="royal-ledger-val">
+                    {existingForm.address}
+                    {existingForm.nearestPoint
+                      ? ` (${existingForm.nearestPoint})`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <Briefcase size={14} />
+                    <span>المهنة / الوظيفة</span>
+                  </div>
+                  <div className="royal-ledger-val">
+                    {existingForm.occupation || '—'}
+                  </div>
+                </div>
+
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <GraduationCap size={14} />
+                    <span>التحصيل الدراسي</span>
+                  </div>
+                  <div className="royal-ledger-val">
+                    {existingForm.education || '—'}
+                  </div>
                 </div>
               </div>
-            )}
+            </div>
+
+            {/* Section 3: Voter & Supporter Info */}
+            <div className="royal-ledger-section">
+              <div className="royal-ledger-head">
+                <span>٣</span>
+                <h4>البيانات الانتخابية والتأييد</h4>
+              </div>
+              <div className="royal-ledger-grid">
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <ShieldCheck size={14} />
+                    <span>بطاقة الناخب البايومترية</span>
+                  </div>
+                  <div className="royal-ledger-val">
+                    {existingForm.voterCardStatus}
+                    {existingForm.voterCenterName
+                      ? ` · ${existingForm.voterCenterName}`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="royal-ledger-item">
+                  <div className="royal-ledger-label">
+                    <Users size={14} />
+                    <span>عدد أفراد العائلة المؤيدين</span>
+                  </div>
+                  <div className="royal-ledger-val tabular-nums">
+                    {existingForm.familySupportersCount || '—'}
+                  </div>
+                </div>
+
+                {existingForm.notes && (
+                  <div className="royal-ledger-item royal-ledger-item-wide">
+                    <div className="royal-ledger-label">
+                      <HeartHandshake size={14} />
+                      <span>ملاحظات ومقترحات المواطن</span>
+                    </div>
+                    <div className="royal-ledger-val" style={{ fontSize: 13.5, lineHeight: 1.8 }}>
+                      {existingForm.notes}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
 
             <div className="royal-status royal-status-complete">
               <div className="royal-status-head">
@@ -339,6 +396,21 @@ export function RoyalSupportersForm({
                 عزيزنا المواطن، املأ استمارة المحبين أدناه ليتم حفظها حصرياً في
                 ملفك الشخصي واعتمادها لدى إدارة مجموعة المركز بكل سرية وأمان.
               </p>
+            </div>
+
+            <div className="royal-progress-strip">
+              <div className="royal-progress-meta">
+                <span>اكتمال بيانات الاستمارة</span>
+                <strong className="tabular-nums">
+                  {filledCount.toLocaleString('ar-IQ')} / {totalTracked.toLocaleString('ar-IQ')} ({completionPct.toLocaleString('ar-IQ')}٪)
+                </strong>
+              </div>
+              <div className="royal-progress-track">
+                <div
+                  className="royal-progress-fill"
+                  style={{ width: `${completionPct}%` }}
+                />
+              </div>
             </div>
 
             {/* Section 1 */}
