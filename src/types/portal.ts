@@ -75,6 +75,8 @@ export interface CitizenProfile {
   status: 'فعال' | 'موقوف';
   createdBy?: string;
   supportersForm?: SupportersFormSubmission;
+  notificationsEnabled?: boolean;
+  notificationsOptInAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -213,6 +215,7 @@ export interface PortalSettingsPublic {
   chantChunkCount: number;
   chantAudioVersion: number;
   chantPopMastering: boolean;
+  vapidPublicKey?: string;
   updatedAt?: string;
 }
 
@@ -267,3 +270,41 @@ export interface CitizenSheetLookupResult {
   serialNumber?: string;
   source: 'sheets' | 'firebase';
 }
+
+export type NotificationCategory =
+  | 'appointments'
+  | 'new_registration'
+  | 'land_plots'
+  | 'general_services'
+  | 'urgent';
+
+export interface PortalNotification {
+  id: string;
+  title: string;
+  body: string;
+  category: NotificationCategory;
+  imageUrl: string;
+  targetMode: 'all' | 'citizen';
+  targetCitizenUid: string;
+  targetCitizenName: string;
+  playSound: boolean;
+  createdBy: string;
+  createdByName: string;
+  sentCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CitizenPushSubscription {
+  id: string;
+  citizenUid: string;
+  citizenName: string;
+  citizenPhone: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

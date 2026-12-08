@@ -1,0 +1,34 @@
+{
+  "id": "/",
+  "name": "حركة الصادقون - مجموعة المركز",
+  "short_name": "الصادقون",
+  "description": "البوابة الإلكترونية الرسمية لحركة الصادقون - مجموعة المركز لإدارة الخدمات الإلكترونية ومتابعة الطلبات والإشعارات الفورية للمواطنين.",
+  "dir": "rtl",
+  "lang": "ar",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#042f2e",
+  "background_color": "#021e1a",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

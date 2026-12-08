@@ -91,6 +91,15 @@
           "type": "object",
           "description": "Royal Supporters Form (استمارة المحبين) saved strictly inside the owning citizen profile and readable only by the citizen and active admins."
         },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether the citizen has completed mandatory official notification opt-in."
+        },
+        "notificationsOptInAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "ISO timestamp when the citizen activated notifications."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -373,6 +382,11 @@
         "chantPopMastering": {
           "type": "boolean",
           "description": "Applies crisp Pop EQ & dynamics mastering during playback."
+        },
+        "vapidPublicKey": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Base64url Web Push VAPID public key for browser push subscriptions."
         },
         "updatedAt": {
           "type": "string",
@@ -814,6 +828,46 @@
         }
       },
       "required": ["id", "authEmail", "updatedAt"]
+    },
+    "PortalNotification": {
+      "title": "PortalNotification",
+      "description": "Official admin-dispatched notification targeted to all active citizens or a specific citizen account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["appointments", "new_registration", "land_plots", "general_services", "urgent"] },
+        "imageUrl": { "type": "string", "maxLength": 150000 },
+        "targetMode": { "type": "string", "enum": ["all", "citizen"] },
+        "targetCitizenUid": { "type": "string", "maxLength": 128 },
+        "targetCitizenName": { "type": "string", "maxLength": 150 },
+        "playSound": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "sentCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "category", "targetMode", "playSound", "createdBy", "sentCount", "createdAt", "updatedAt"]
+    },
+    "CitizenPushSubscription": {
+      "title": "CitizenPushSubscription",
+      "description": "Browser/mobile Web Push subscription bound strictly to the owning citizen UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "citizenUid": { "type": "string", "maxLength": 128 },
+        "citizenName": { "type": "string", "maxLength": 150 },
+        "citizenPhone": { "type": "string", "maxLength": 24 },
+        "endpoint": { "type": "string", "maxLength": 1500 },
+        "p256dh": { "type": "string", "maxLength": 300 },
+        "auth": { "type": "string", "maxLength": 100 },
+        "userAgent": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "citizenUid", "endpoint", "p256dh", "auth", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -839,7 +893,7 @@
     },
     "/portal_settings/{settingId}": {
       "schema": { "$ref": "#/entities/PortalSetting" },
-      "description": "Public portal branding ('public') and admin-only integration settings ('integration')."
+      "description": "Public portal branding ('public'), admin-only integration settings ('integration'), and server VAPID secrets ('push_secrets')."
     },
     "/news/{newsId}": {
       "schema": { "$ref": "#/entities/NewsItem" },
@@ -876,6 +930,14 @@
     "/citizen_auth_aliases/{aliasId}": {
       "schema": { "$ref": "#/entities/CitizenAuthAlias" },
       "description": "Zero-PII auth alias map keyed by SHA-256('citizen_alias:' + canonicalPhone)."
+    },
+    "/portal_notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/PortalNotification" },
+      "description": "Official admin notifications broadcast to citizens or targeted to a single citizen."
+    },
+    "/citizen_push_subscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/CitizenPushSubscription" },
+      "description": "Web Push subscriptions keyed by SHA-256(citizenUid + endpoint), readable only by owning citizen or active admin."
     }
   }
 }

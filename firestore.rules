@@ -95,7 +95,7 @@ service cloud.firestore {
 
     function isValidCitizen(data) {
       return data.keys().hasAll(['uid', 'phone', 'fullName', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'supportersForm', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
@@ -107,6 +107,8 @@ service cloud.firestore {
         && data.status in ['فعال', 'موقوف']
         && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
         && (!('supportersForm' in data) || isValidSupportersForm(data.supportersForm))
+        && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
+        && (!('notificationsOptInAt' in data) || (data.notificationsOptInAt is string && data.notificationsOptInAt.size() <= 60))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -157,7 +159,7 @@ service cloud.firestore {
 
     function isValidPortalSetting(data) {
       return data.keys().hasAll(['title', 'subtitle', 'requestPrefix', 'sheetsInquiryEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'logoUrl', 'chantEnabled', 'chantButtonLabel', 'chantTitle', 'chantSubtitle', 'chantAudioUrl', 'chantHasStoredAudio', 'chantAudioMime', 'chantChunkCount', 'chantAudioVersion', 'chantPopMastering', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'subtitle', 'regionLabel', 'heroEyebrow', 'heroDescription', 'requestPrefix', 'sheetsInquiryEnabled', 'sheetsEndpointUrl', 'servicesKicker', 'servicesHeading', 'servicesDescription', 'servicesHomeCount', 'statsConfig', 'logoUrl', 'chantEnabled', 'chantButtonLabel', 'chantTitle', 'chantSubtitle', 'chantAudioUrl', 'chantHasStoredAudio', 'chantAudioMime', 'chantChunkCount', 'chantAudioVersion', 'chantPopMastering', 'vapidPublicKey', 'updatedAt'])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
         && data.subtitle is string && data.subtitle.size() <= 200
         && (!('regionLabel' in data) || (data.regionLabel is string && data.regionLabel.size() <= 120))
@@ -182,6 +184,16 @@ service cloud.firestore {
         && (!('chantChunkCount' in data) || (data.chantChunkCount is number && data.chantChunkCount >= 0 && data.chantChunkCount <= 30))
         && (!('chantAudioVersion' in data) || (data.chantAudioVersion is number && data.chantAudioVersion >= 0))
         && (!('chantPopMastering' in data) || data.chantPopMastering is bool)
+        && (!('vapidPublicKey' in data) || (data.vapidPublicKey is string && data.vapidPublicKey.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPushSecrets(data) {
+      return data.keys().hasAll(['vapidPublicKey', 'vapidPrivateKey', 'updatedAt'])
+        && data.keys().hasOnly(['vapidPublicKey', 'vapidPrivateKey', 'subject', 'updatedAt'])
+        && data.vapidPublicKey is string && data.vapidPublicKey.size() >= 20 && data.vapidPublicKey.size() <= 200
+        && data.vapidPrivateKey is string && data.vapidPrivateKey.size() >= 20 && data.vapidPrivateKey.size() <= 200
+        && (!('subject' in data) || (data.subject is string && data.subject.size() <= 160))
         && data.updatedAt is timestamp;
     }
 
@@ -322,6 +334,44 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidNotificationCategory(cat) {
+      return cat in ['appointments', 'new_registration', 'land_plots', 'general_services', 'urgent'];
+    }
+
+    function isValidPortalNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'category', 'targetMode', 'playSound', 'createdBy', 'sentCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'body', 'category', 'imageUrl', 'targetMode', 'targetCitizenUid', 'targetCitizenName', 'playSound', 'createdBy', 'createdByName', 'sentCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 2000
+        && isValidNotificationCategory(data.category)
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 150000))
+        && data.targetMode in ['all', 'citizen']
+        && (!('targetCitizenUid' in data) || data.targetCitizenUid == '' || isValidId(data.targetCitizenUid))
+        && (!('targetCitizenName' in data) || (data.targetCitizenName is string && data.targetCitizenName.size() <= 150))
+        && data.playSound is bool
+        && isValidId(data.createdBy)
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120))
+        && data.sentCount is number && data.sentCount >= 0 && data.sentCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCitizenPushSubscription(data) {
+      return data.keys().hasAll(['id', 'citizenUid', 'endpoint', 'p256dh', 'auth', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'citizenUid', 'citizenName', 'citizenPhone', 'endpoint', 'p256dh', 'auth', 'userAgent', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.citizenUid)
+        && (!('citizenName' in data) || (data.citizenName is string && data.citizenName.size() <= 150))
+        && (!('citizenPhone' in data) || (data.citizenPhone is string && data.citizenPhone.size() <= 24))
+        && data.endpoint is string && data.endpoint.size() >= 20 && data.endpoint.size() <= 1500 && data.endpoint.matches('^https://.+')
+        && data.p256dh is string && data.p256dh.size() >= 20 && data.p256dh.size() <= 300
+        && data.auth is string && data.auth.size() >= 10 && data.auth.size() <= 100
+        && (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Collection Rules
     // ---------------------------------------------------------
@@ -375,15 +425,14 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'supportersForm', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'updatedAt'])
           )
           || (
             isActiveCitizen()
             && request.auth.uid == citizenId
             && incoming().phone == existing().phone
             && incoming().status == existing().status
-            && ('supportersForm' in incoming())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['supportersForm', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'updatedAt'])
           )
         );
       allow delete: if isValidId(citizenId) && isAdmin();
@@ -463,20 +512,32 @@ service cloud.firestore {
       allow delete: if isValidId(trackerId) && isAdmin();
     }
 
-    // Portal Settings: 'public' doc readable by all; 'integration' and others admin-only.
+    // Portal Settings: 'public' doc readable by all; 'integration', 'push_secrets' and others admin-only.
     match /portal_settings/{settingId} {
       allow get: if isValidId(settingId) && (settingId == 'public' || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(settingId)
         && isAdmin()
-        && isValidPortalSetting(incoming())
         && incoming().updatedAt == request.time
-        && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '');
+        && (
+          (settingId == 'push_secrets' && isValidPushSecrets(incoming()))
+          || (
+            settingId != 'push_secrets'
+            && isValidPortalSetting(incoming())
+            && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '')
+          )
+        );
       allow update: if isValidId(settingId)
         && isAdmin()
-        && isValidPortalSetting(incoming())
         && incoming().updatedAt == request.time
-        && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '');
+        && (
+          (settingId == 'push_secrets' && isValidPushSecrets(incoming()))
+          || (
+            settingId != 'push_secrets'
+            && isValidPortalSetting(incoming())
+            && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '')
+          )
+        );
       allow delete: if isValidId(settingId) && isAdmin();
     }
 
@@ -661,6 +722,64 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['authEmail', 'updatedAt']);
       allow delete: if isValidId(aliasId) && isAdmin();
+    }
+
+    // Official Portal Notifications: Admin writes; active citizens read broadcast or self-targeted notices.
+    match /portal_notifications/{notificationId} {
+      allow get: if isValidId(notificationId)
+        && (
+          isAdmin()
+          || (
+            isActiveCitizen()
+            && (existing().targetMode == 'all' || existing().targetCitizenUid == request.auth.uid)
+          )
+        );
+      allow list: if isAdmin()
+        || (
+          isActiveCitizen()
+          && (existing().targetMode == 'all' || existing().targetCitizenUid == request.auth.uid)
+        );
+      allow create: if isValidId(notificationId)
+        && isAdmin()
+        && isValidPortalNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(notificationId)
+        && isAdmin()
+        && isValidPortalNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sentCount', 'updatedAt']);
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // Citizen Push Subscriptions: Bound strictly to owning active citizen or admin.
+    match /citizen_push_subscriptions/{subId} {
+      allow get: if isValidId(subId)
+        && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
+      allow list: if isAdmin()
+        || (isActiveCitizen() && existing().citizenUid == request.auth.uid);
+      allow create: if isValidId(subId)
+        && isActiveCitizen()
+        && isValidCitizenPushSubscription(incoming())
+        && incoming().id == subId
+        && incoming().citizenUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(subId)
+        && isActiveCitizen()
+        && isValidCitizenPushSubscription(incoming())
+        && existing().citizenUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().citizenUid == existing().citizenUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(subId)
+        && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
     }
   }
 }

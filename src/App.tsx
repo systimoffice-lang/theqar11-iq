@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -27,6 +27,15 @@ import {
 import { auth, testConnection } from './lib/firebase';
 import { usePopChantPlayer } from './lib/popAudioEngine';
 import {
+  playRoyalNotificationSound,
+  unlockNotificationAudio,
+} from './lib/notificationSound';
+import {
+  hasActivePushSubscriptionOnDevice,
+  registerPortalServiceWorker,
+  syncPushSubscriptionSilentlyIfGranted,
+} from './lib/pushNotifications';
+import {
   loadMyCitizenProfile,
   loadMyCitizenRequests,
   loadPublicInquiries,
@@ -36,6 +45,7 @@ import {
   loadPublicSettings,
   lookupInquiryRecordInFirebase,
   lookupRequestInFirebase,
+  subscribeMyCitizenNotifications,
   verifyAdminAccess,
 } from './lib/portal-firestore';
 import {
@@ -60,6 +70,7 @@ import type {
   CitizenSheetLookupResult,
   NewsItem,
   PortalInquiry,
+  PortalNotification,
   PortalRequest,
   PortalSection,
   PortalService,
@@ -67,7 +78,12 @@ import type {
   RequestTrackerResult,
 } from './types/portal';
 import { DynamicServiceModal } from './components/DynamicServiceModal';
-import { CitizenPortalView, statusSlug } from './components/CitizenPortalView';
+import {
+  CitizenPortalView,
+  statusSlug,
+  type CitizenProfileTab,
+} from './components/CitizenPortalView';
+import { CitizenNotificationGateModal } from './components/CitizenNotificationGateModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { RoyalInquiryCard } from './components/RoyalInquiryCard';
 import { ServiceIcon } from './components/IconResolver';
@@ -100,6 +116,15 @@ export default function App() {
     null,
   );
   const [citizenRequests, setCitizenRequests] = useState<PortalRequest[]>([]);
+
+  // Citizen Notifications & Push state
+  const [citizenNotifications, setCitizenNotifications] = useState<PortalNotification[]>([]);
+  const [notifLastReadIso, setNotifLastReadIso] = useState<string>('');
+  const [showNotificationGateModal, setShowNotificationGateModal] = useState(false);
+  const [browserPushReady, setBrowserPushReady] = useState(false);
+  const [requestedCitizenTab, setRequestedCitizenTab] = useState<CitizenProfileTab | null>(null);
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const notificationsHydratedRef = useRef(false);
 
   // Modals & UI feedback
   const [activeService, setActiveService] = useState<PortalService | null>(
@@ -157,6 +182,42 @@ export default function App() {
   useEffect(() => {
     void testConnection();
     void loadPublicPortal();
+    void registerPortalServiceWorker();
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'notifications') {
+        setRequestedCitizenTab('notifications');
+      }
+    } catch {
+      // ignore URL parsing error
+    }
+
+    if ('serviceWorker' in navigator) {
+      const onSwMessage = (event: MessageEvent) => {
+        const data = event.data as {
+          type?: string;
+          payload?: { title?: string; sound?: boolean };
+        } | null;
+        if (!data) return;
+        if (data.type === 'PORTAL_PUSH_RECEIVED') {
+          if (data.payload?.sound !== false) {
+            void playRoyalNotificationSound();
+          }
+          if (data.payload?.title) {
+            setNotice(`إشعار رسمي جديد: ${data.payload.title}`);
+          }
+        } else if (data.type === 'PORTAL_NOTIFICATION_OPEN') {
+          setRequestedCitizenTab('notifications');
+          setTab((curr) => (curr === 'citizen' ? curr : 'citizen'));
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      };
+    }
+    return undefined;
   }, []);
 
   useEffect(() => {
@@ -165,6 +226,8 @@ export default function App() {
         setAdminProfile(null);
         setCitizenProfile(null);
         setCitizenRequests([]);
+        setCitizenNotifications([]);
+        setShowNotificationGateModal(false);
         return;
       }
 
@@ -187,6 +250,9 @@ export default function App() {
           setCitizenProfile(cit);
           const reqs = await loadMyCitizenRequests(user.uid);
           setCitizenRequests(reqs);
+          if (requestedCitizenTab === 'notifications') {
+            setTab('citizen');
+          }
           return;
         }
       } catch {
@@ -194,7 +260,101 @@ export default function App() {
       }
     });
     return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Mandatory first-time notification activation + real-time notification listener for signed-in citizens
+  useEffect(() => {
+    if (!citizenProfile) {
+      seenNotificationIdsRef.current.clear();
+      notificationsHydratedRef.current = false;
+      setCitizenNotifications([]);
+      setBrowserPushReady(false);
+      return undefined;
+    }
+
+    const storageKey = `alsadiqoon_notif_read_${citizenProfile.uid}`;
+    try {
+      setNotifLastReadIso(localStorage.getItem(storageKey) || '');
+    } catch {
+      setNotifLastReadIso('');
+    }
+
+    // Unlock audio on any user gesture so incoming live chime works smoothly
+    const onFirstGesture = () => {
+      void unlockNotificationAudio();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true });
+
+    void hasActivePushSubscriptionOnDevice().then(setBrowserPushReady);
+
+    if (!citizenProfile.notificationsEnabled) {
+      setShowNotificationGateModal(true);
+    } else {
+      setShowNotificationGateModal(false);
+      void syncPushSubscriptionSilentlyIfGranted(
+        citizenProfile,
+        settings.vapidPublicKey,
+      ).then((synced) => {
+        if (synced) setBrowserPushReady(true);
+      });
+    }
+
+    seenNotificationIdsRef.current.clear();
+    notificationsHydratedRef.current = false;
+
+    const unsubNotifs = subscribeMyCitizenNotifications(
+      citizenProfile.uid,
+      (items) => {
+        setCitizenNotifications(items);
+
+        if (!notificationsHydratedRef.current) {
+          items.forEach((it) => seenNotificationIdsRef.current.add(it.id));
+          notificationsHydratedRef.current = true;
+          return;
+        }
+
+        const fresh = items.filter((it) => !seenNotificationIdsRef.current.has(it.id));
+        if (fresh.length > 0) {
+          fresh.forEach((it) => seenNotificationIdsRef.current.add(it.id));
+          const latest = fresh[0];
+          if (latest.playSound) {
+            void playRoyalNotificationSound();
+          }
+          setNotice(`إشعار رسمي جديد: ${latest.title}`);
+        }
+      },
+      () => {
+        // Ignore transient listener disconnects
+      },
+    );
+
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+      unsubNotifs();
+    };
+  }, [
+    citizenProfile?.uid,
+    citizenProfile?.notificationsEnabled,
+    settings.vapidPublicKey,
+  ]);
+
+  const unreadNotificationsCount = useMemo(() => {
+    if (!citizenProfile || citizenNotifications.length === 0) return 0;
+    if (!notifLastReadIso) return citizenNotifications.length;
+    return citizenNotifications.filter((n) => n.createdAt > notifLastReadIso).length;
+  }, [citizenProfile, citizenNotifications, notifLastReadIso]);
+
+  const handleMarkNotificationsRead = () => {
+    if (!citizenProfile) return;
+    const nowIso = new Date().toISOString();
+    setNotifLastReadIso(nowIso);
+    try {
+      localStorage.setItem(`alsadiqoon_notif_read_${citizenProfile.uid}`, nowIso);
+    } catch {
+      // ignore
+    }
+  };
 
   const ticker = useMemo(() => news.filter((n) => n.ticker), [news]);
   const safeLogoUrl = useMemo(
@@ -952,15 +1112,27 @@ export default function App() {
           citizen={citizenProfile}
           requests={citizenRequests}
           services={services.filter((s) => s.active)}
+          notifications={citizenNotifications}
+          unreadNotificationsCount={unreadNotificationsCount}
+          browserPushReady={browserPushReady}
+          requestedProfileTab={requestedCitizenTab}
+          onRequestedProfileTabHandled={() => setRequestedCitizenTab(null)}
+          onMarkNotificationsRead={handleMarkNotificationsRead}
+          onOpenNotificationGate={() => setShowNotificationGateModal(true)}
           onSelectService={(svc) => setActiveService(svc)}
           onCitizenSignedIn={(profile, reqs) => {
             setCitizenProfile(profile);
             setCitizenRequests(reqs);
             setPage('citizen');
+            if (!profile.notificationsEnabled) {
+              setShowNotificationGateModal(true);
+            }
           }}
           onCitizenSignedOut={() => {
             setCitizenProfile(null);
             setCitizenRequests([]);
+            setCitizenNotifications([]);
+            setShowNotificationGateModal(false);
             setPage('home');
           }}
           onRequestsRefreshed={(reqs) => setCitizenRequests(reqs)}
@@ -1117,6 +1289,28 @@ export default function App() {
             <p>{selectedNews.body}</p>
           </div>
         </div>
+      )}
+
+      {citizenProfile && showNotificationGateModal && (
+        <CitizenNotificationGateModal
+          citizen={citizenProfile}
+          vapidPublicKey={settings.vapidPublicKey}
+          onActivated={async (optInAt) => {
+            setCitizenProfile((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    notificationsEnabled: true,
+                    notificationsOptInAt: optInAt,
+                  }
+                : prev,
+            );
+            setShowNotificationGateModal(false);
+            const activeSub = await hasActivePushSubscriptionOnDevice();
+            setBrowserPushReady(activeSub);
+          }}
+          onNotice={setNotice}
+        />
       )}
 
       {chantPlayerOpen && (

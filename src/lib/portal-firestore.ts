@@ -21,6 +21,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -39,6 +40,7 @@ import {
   computeCitizenAuthAliasId,
   computeCitizenRegistrationTrackerId,
   computeInquiryRecordId,
+  computePushSubscriptionId,
   computeTrackerId,
   db,
   formatDisplayPhone,
@@ -60,7 +62,7 @@ import {
   DEFAULT_STAT_WIDGETS,
   DEFAULT_STATS_CONFIG,
 } from '../data/defaultPortalData';
-import { sanitizeChantAudioUrl, sanitizeLogoUrl } from '../data/portalAssets';
+import { sanitizeChantAudioUrl, sanitizeLogoUrl, sanitizeNotificationImageUrl } from '../data/portalAssets';
 import {
   extractSpreadsheetId,
   isMeaningfulShortage,
@@ -68,6 +70,7 @@ import {
 import type {
   AdminProfile,
   CitizenProfile,
+  CitizenPushSubscription,
   CitizenRegistrationRequest,
   CitizenRegistrationStatus,
   CitizenRegistrationTrackerResult,
@@ -76,7 +79,9 @@ import type {
   InquiryRecord,
   InquiryType,
   NewsItem,
+  NotificationCategory,
   PortalInquiry,
+  PortalNotification,
   PortalRequest,
   PortalSection,
   PortalService,
@@ -327,6 +332,8 @@ function mapCitizenDoc(uid: string, data: Record<string, unknown>): CitizenProfi
     status: data.status === 'موقوف' ? 'موقوف' : 'فعال',
     createdBy: data.createdBy ? String(data.createdBy) : undefined,
     supportersForm: mapSupportersForm(data.supportersForm),
+    notificationsEnabled: Boolean(data.notificationsEnabled),
+    notificationsOptInAt: data.notificationsOptInAt ? String(data.notificationsOptInAt) : undefined,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -463,6 +470,7 @@ export async function loadPublicSettings(): Promise<PortalSettingsPublic> {
         typeof d.chantPopMastering === 'boolean'
           ? d.chantPopMastering
           : DEFAULT_PUBLIC_SETTINGS.chantPopMastering,
+      vapidPublicKey: String(d.vapidPublicKey || '').trim(),
       updatedAt: toIsoString(d.updatedAt),
     };
   } catch (error) {
@@ -1508,6 +1516,12 @@ export async function resetCitizenPasswordAdmin(
   if (oldProfile.supportersForm) {
     newPayload.supportersForm = oldProfile.supportersForm;
   }
+  if (oldProfile.notificationsEnabled) {
+    newPayload.notificationsEnabled = true;
+    if (oldProfile.notificationsOptInAt) {
+      newPayload.notificationsOptInAt = oldProfile.notificationsOptInAt;
+    }
+  }
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'citizens', newUid), newPayload);
@@ -2156,7 +2170,20 @@ export async function savePortalSettingsAdmin(
       typeof settings.chantPopMastering === 'boolean'
         ? settings.chantPopMastering
         : true,
+    ...(settings.vapidPublicKey ? { vapidPublicKey: settings.vapidPublicKey.trim().slice(0, 200) } : {}),
   };
+
+  if (!sharedPublic.vapidPublicKey) {
+    try {
+      const existingPubSnap = await getDoc(doc(db, 'portal_settings', 'public'));
+      const existingVapid = String(existingPubSnap.data()?.vapidPublicKey || '').trim();
+      if (existingVapid) {
+        sharedPublic.vapidPublicKey = existingVapid.slice(0, 200);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
 
   batch.set(doc(db, 'portal_settings', 'public'), {
     ...sharedPublic,
@@ -2902,3 +2929,423 @@ export async function loadPublicChantAudioBlobUrl(
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Citizen Official Notifications & Background Web Push Subscriptions
+// ---------------------------------------------------------------------------
+
+export const NOTIFICATION_CATEGORIES: Record<
+  NotificationCategory,
+  { label: string; badgeText: string }
+> = {
+  appointments: { label: 'التعيينات والوظائف', badgeText: 'تعيينات' },
+  new_registration: { label: 'تسجيل جديد', badgeText: 'تسجيل جديد' },
+  land_plots: { label: 'قطع الأراضي والإسكان', badgeText: 'قطع أراضي' },
+  general_services: { label: 'الخدمات والتقديمات', badgeText: 'خدمات عامة' },
+  urgent: { label: 'بيان وإعلان هام', badgeText: 'تنبيه هام' },
+};
+
+function mapNotificationDoc(id: string, data: Record<string, unknown>): PortalNotification {
+  const rawCat = String(data.category || 'general_services');
+  const category: NotificationCategory =
+    rawCat === 'appointments' ||
+    rawCat === 'new_registration' ||
+    rawCat === 'land_plots' ||
+    rawCat === 'urgent'
+      ? rawCat
+      : 'general_services';
+
+  return {
+    id,
+    title: String(data.title || ''),
+    body: String(data.body || ''),
+    category,
+    imageUrl: sanitizeNotificationImageUrl(String(data.imageUrl || '')),
+    targetMode: data.targetMode === 'citizen' ? 'citizen' : 'all',
+    targetCitizenUid: String(data.targetCitizenUid || ''),
+    targetCitizenName: String(data.targetCitizenName || ''),
+    playSound: data.playSound !== false,
+    createdBy: String(data.createdBy || ''),
+    createdByName: String(data.createdByName || 'إدارة البوابة'),
+    sentCount: Number(data.sentCount || 0),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+export async function saveCitizenNotificationOptIn(citizenUid: string): Promise<string> {
+  const optInAt = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'citizens', citizenUid), {
+      notificationsEnabled: true,
+      notificationsOptInAt: optInAt,
+      updatedAt: serverTimestamp(),
+    });
+    return optInAt;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `citizens/${citizenUid}`);
+  }
+}
+
+export async function upsertCitizenPushSubscription(input: {
+  citizenUid: string;
+  citizenName: string;
+  citizenPhone: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}): Promise<string> {
+  const subId = await computePushSubscriptionId(input.citizenUid, input.endpoint);
+  const path = `citizen_push_subscriptions/${subId}`;
+  const ref = doc(db, 'citizen_push_subscriptions', subId);
+  const userAgent =
+    typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 280) : '';
+
+  try {
+    const existing = await getDoc(ref);
+    const shared = {
+      id: subId,
+      citizenUid: input.citizenUid,
+      citizenName: input.citizenName.trim().slice(0, 150),
+      citizenPhone: input.citizenPhone.trim().slice(0, 24),
+      endpoint: input.endpoint.trim().slice(0, 1500),
+      p256dh: input.p256dh.trim().slice(0, 300),
+      auth: input.auth.trim().slice(0, 100),
+      userAgent,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existing.exists()) {
+      await updateDoc(ref, shared);
+    } else {
+      await setDoc(ref, {
+        ...shared,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return subId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeMyCitizenNotifications(
+  uid: string,
+  onUpdate: (items: PortalNotification[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const broadcastMap = new Map<string, PortalNotification>();
+  const targetedMap = new Map<string, PortalNotification>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, PortalNotification>();
+    broadcastMap.forEach((v, k) => merged.set(k, v));
+    targetedMap.forEach((v, k) => merged.set(k, v));
+    const list = Array.from(merged.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    onUpdate(list);
+  };
+
+  const qBroadcast = query(
+    collection(db, 'portal_notifications'),
+    where('targetMode', '==', 'all'),
+    limit(60),
+  );
+  const qTargeted = query(
+    collection(db, 'portal_notifications'),
+    where('targetCitizenUid', '==', uid),
+    limit(40),
+  );
+
+  const unsub1 = onSnapshot(
+    qBroadcast,
+    (snap) => {
+      broadcastMap.clear();
+      snap.docs.forEach((d) => {
+        broadcastMap.set(d.id, mapNotificationDoc(d.id, d.data() as Record<string, unknown>));
+      });
+      emitMerged();
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+  );
+
+  const unsub2 = onSnapshot(
+    qTargeted,
+    (snap) => {
+      targetedMap.clear();
+      snap.docs.forEach((d) => {
+        targetedMap.set(d.id, mapNotificationDoc(d.id, d.data() as Record<string, unknown>));
+      });
+      emitMerged();
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+  );
+
+  return () => {
+    unsub1();
+    unsub2();
+  };
+}
+
+export async function listNotificationsAdmin(): Promise<PortalNotification[]> {
+  const path = 'portal_notifications';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), orderBy('createdAt', 'desc'), limit(120)),
+    );
+    return snap.docs.map((d) =>
+      mapNotificationDoc(d.id, d.data() as Record<string, unknown>),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteNotificationAdmin(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'portal_notifications', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `portal_notifications/${id}`);
+  }
+}
+
+export async function listCitizenPushSubscriptionsAdmin(): Promise<
+  CitizenPushSubscription[]
+> {
+  const path = 'citizen_push_subscriptions';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(500)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        citizenUid: String(data.citizenUid || ''),
+        citizenName: String(data.citizenName || ''),
+        citizenPhone: String(data.citizenPhone || ''),
+        endpoint: String(data.endpoint || ''),
+        p256dh: String(data.p256dh || ''),
+        auth: String(data.auth || ''),
+        userAgent: String(data.userAgent || ''),
+        createdAt: toIsoString(data.createdAt),
+        updatedAt: toIsoString(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function ensureServerVapidPublicKeyAdmin(): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) return '';
+  try {
+    const idToken = await user.getIdToken();
+    const res = await fetch('/api/push-dispatch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ action: 'ensure-vapid' }),
+    });
+    if (!res.ok) return '';
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      publicKey?: string;
+    } | null;
+    return data?.ok && data.publicKey ? data.publicKey : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function sendPortalNotificationAdmin(input: {
+  title: string;
+  body: string;
+  category: NotificationCategory;
+  imageUrl?: string;
+  targetMode: 'all' | 'citizen';
+  targetCitizenUid?: string;
+  targetCitizenName?: string;
+  playSound: boolean;
+  createdByName: string;
+}): Promise<{
+  notification: PortalNotification;
+  deliveredCount: number;
+  failedCount: number;
+  targetDevices: number;
+  pushWarning?: string;
+}> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('ADMIN_NOT_SIGNED_IN');
+
+  const cleanTitle = input.title.trim().slice(0, 160);
+  const cleanBody = input.body.trim().slice(0, 2000);
+  if (cleanTitle.length < 2 || cleanBody.length < 2) {
+    throw new Error('INVALID_NOTIFICATION_CONTENT');
+  }
+
+  const targetUid =
+    input.targetMode === 'citizen' ? String(input.targetCitizenUid || '').trim() : '';
+  if (input.targetMode === 'citizen' && !targetUid) {
+    throw new Error('MISSING_TARGET_CITIZEN');
+  }
+
+  const notifId = sanitizeId(
+    `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    'notif',
+  );
+  const safeImageUrl = sanitizeNotificationImageUrl(input.imageUrl || '');
+  const createdByName = input.createdByName.trim().slice(0, 120) || 'إدارة البوابة';
+  const targetCitizenName =
+    input.targetMode === 'citizen'
+      ? String(input.targetCitizenName || '').trim().slice(0, 150)
+      : '';
+
+  const docPayload = {
+    id: notifId,
+    title: cleanTitle,
+    body: cleanBody,
+    category: input.category,
+    imageUrl: safeImageUrl,
+    targetMode: input.targetMode,
+    targetCitizenUid: targetUid,
+    targetCitizenName,
+    playSound: Boolean(input.playSound),
+    createdBy: user.uid,
+    createdByName,
+    sentCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'portal_notifications', notifId), docPayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `portal_notifications/${notifId}`);
+  }
+
+  // Gather subscribed citizen devices for background Web Push delivery
+  let subscriptions: CitizenPushSubscription[] = [];
+  try {
+    if (input.targetMode === 'citizen') {
+      const snap = await getDocs(
+        query(
+          collection(db, 'citizen_push_subscriptions'),
+          where('citizenUid', '==', targetUid),
+          limit(50),
+        ),
+      );
+      subscriptions = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          citizenUid: String(data.citizenUid || ''),
+          citizenName: String(data.citizenName || ''),
+          citizenPhone: String(data.citizenPhone || ''),
+          endpoint: String(data.endpoint || ''),
+          p256dh: String(data.p256dh || ''),
+          auth: String(data.auth || ''),
+          userAgent: String(data.userAgent || ''),
+          createdAt: toIsoString(data.createdAt),
+          updatedAt: toIsoString(data.updatedAt),
+        };
+      });
+    } else {
+      subscriptions = await listCitizenPushSubscriptionsAdmin();
+    }
+  } catch {
+    subscriptions = [];
+  }
+
+  let deliveredCount = 0;
+  let failedCount = 0;
+  let pushWarning: string | undefined;
+
+  if (subscriptions.length > 0) {
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/push-dispatch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          action: 'dispatch',
+          subscriptions: subscriptions.map((s) => ({
+            id: s.id,
+            endpoint: s.endpoint,
+            keys: { p256dh: s.p256dh, auth: s.auth },
+          })),
+          payload: {
+            notificationId: notifId,
+            title: cleanTitle,
+            body: cleanBody,
+            category: input.category,
+            categoryLabel: NOTIFICATION_CATEGORIES[input.category]?.badgeText || 'إشعار رسمي',
+            image: safeImageUrl,
+            url: '/?tab=notifications',
+            sound: Boolean(input.playSound),
+            timestamp: new Date().toISOString(),
+          },
+        }),
+      });
+
+      const dispatchData = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        sent?: number;
+        failed?: number;
+        expiredIds?: string[];
+        error?: string;
+      } | null;
+
+      if (res.ok && dispatchData?.ok) {
+        deliveredCount = Number(dispatchData.sent || 0);
+        failedCount = Number(dispatchData.failed || 0);
+
+        if (deliveredCount > 0) {
+          await updateDoc(doc(db, 'portal_notifications', notifId), {
+            sentCount: deliveredCount,
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+        }
+
+        const expired = Array.isArray(dispatchData.expiredIds)
+          ? dispatchData.expiredIds
+          : [];
+        if (expired.length > 0) {
+          await Promise.all(
+            expired.map((subId) =>
+              deleteDoc(doc(db, 'citizen_push_subscriptions', subId)).catch(() => undefined),
+            ),
+          );
+        }
+      } else {
+        pushWarning = dispatchData?.error || `HTTP_${res.status}`;
+      }
+    } catch {
+      pushWarning = 'PUSH_DISPATCH_UNREACHABLE';
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    notification: {
+      ...docPayload,
+      sentCount: deliveredCount,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    deliveredCount,
+    failedCount,
+    targetDevices: subscriptions.length,
+    pushWarning,
+  };
+}
+

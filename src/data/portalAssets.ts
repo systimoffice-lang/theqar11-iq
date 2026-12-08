@@ -144,3 +144,67 @@ export async function optimizeLogoImageFile(file: File): Promise<string> {
   throw new Error('IMAGE_TOO_LARGE');
 }
 
+export function sanitizeNotificationImageUrl(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (value.length > 150000) return '';
+  if (
+    /^https?:\/\//i.test(value) ||
+    value.startsWith('/assets/') ||
+    value.startsWith('./') ||
+    value.startsWith('/pwa-')
+  ) {
+    return value;
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(value)) {
+    return value;
+  }
+  return '';
+}
+
+export async function optimizeNotificationImageFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('INVALID_IMAGE_FILE');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('IMAGE_TOO_LARGE');
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('IMAGE_READ_FAILED'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('IMAGE_DECODE_FAILED'));
+    el.src = dataUrl;
+  });
+
+  const maxSide = 720;
+  const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+  const width = Math.max(1, Math.round((img.width || maxSide) * scale));
+  const height = Math.max(1, Math.round((img.height || maxSide) * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('CANVAS_UNAVAILABLE');
+  }
+  ctx.fillStyle = '#072219';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  for (const quality of [0.82, 0.72, 0.6, 0.48]) {
+    const jpgOut = canvas.toDataURL('image/jpeg', quality);
+    if (jpgOut.length <= 95000) return jpgOut;
+  }
+
+  throw new Error('IMAGE_TOO_LARGE');
+}
+

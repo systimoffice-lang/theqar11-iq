@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  Bell,
   Building2,
   CheckCircle2,
   ClipboardList,
@@ -62,6 +63,7 @@ import {
   deleteSectionAdmin,
   deleteServiceAdmin,
   deleteStatWidgetAdmin,
+  ensureServerVapidPublicKeyAdmin,
   getCurrentAdminHasPasswordProvider,
   linkAllUnlinkedRequestsAdmin,
   listAdminsAdmin,
@@ -146,11 +148,13 @@ import {
 import { AVAILABLE_ICON_NAMES, ServiceIcon } from './IconResolver';
 import { statusSlug } from './CitizenPortalView';
 import { RoyalSupportersForm } from './RoyalSupportersForm';
+import { AdminNotificationsTab } from './AdminNotificationsTab';
 
 type AdminTab =
   | 'stats'
   | 'requests'
   | 'citizens'
+  | 'notifications'
   | 'services'
   | 'inquiries'
   | 'news'
@@ -538,6 +542,7 @@ export function AdminDashboard({
       setSettings(stgs);
       setStatWidgets(wdgs);
       void refreshStatWidgetCounts(wdgs);
+      void ensureServerVapidPublicKeyAdmin();
     } catch (error) {
       onNotice(
         'تعذر تحميل بعض بيانات الإدارة: ' +
@@ -2379,6 +2384,7 @@ export function AdminDashboard({
     ['stats', 'الإحصائيات', BarChart3],
     ['requests', 'إدارة الطلبات', ClipboardList],
     ['citizens', 'حسابات المواطنين', Users],
+    ['notifications', 'الإشعارات والتنبيهات', Bell],
     ['services', 'إدارة الخدمات', FileText],
     ['inquiries', 'الاستعلامات', Search],
     ['news', 'الأخبار والإعلانات', Newspaper],
@@ -5664,6 +5670,15 @@ export function AdminDashboard({
                 </>
               )}
             </>
+          )}
+
+          {/* -------------------- NOTIFICATIONS TAB -------------------- */}
+          {tab === 'notifications' && (
+            <AdminNotificationsTab
+              admin={admin}
+              citizens={citizens}
+              onNotice={onNotice}
+            />
           )}
         </div>
       </div>

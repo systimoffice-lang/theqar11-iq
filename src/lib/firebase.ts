@@ -225,4 +225,17 @@ export function buildAnonymizedCitizenAliasEmail(aliasId: string): string {
   return `c.${hashSegment}.${rand}@citizens.theqar9.iq`;
 }
 
+export async function computePushSubscriptionId(
+  citizenUid: string,
+  endpoint: string,
+): Promise<string> {
+  const raw = `push_sub:${citizenUid.trim()}:${endpoint.trim()}`;
+  const bytes = new TextEncoder().encode(raw);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `psub_${hex.slice(0, 48)}`;
+}
+
 

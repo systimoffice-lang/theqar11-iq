@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowUpLeft,
+  Bell,
+  BellRing,
   Briefcase,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
   Clock3,
   Crown,
+  Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -22,22 +25,28 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   UserCheck,
   UserPlus,
   Users,
+  Volume2,
   XCircle,
 } from 'lucide-react';
 import {
   citizenSignIn,
   loadMyCitizenRequests,
   lookupCitizenRegistrationStatus,
+  NOTIFICATION_CATEGORIES,
   signOutPortal,
   submitCitizenRegistrationRequest,
   syncMyCitizenRequestsViaFunction,
 } from '../lib/portal-firestore';
+import { playRoyalNotificationSound, unlockNotificationAudio } from '../lib/notificationSound';
+import { usePWAInstall } from '../lib/usePWAInstall';
 import type {
   CitizenProfile,
   CitizenRegistrationTrackerResult,
+  PortalNotification,
   PortalRequest,
   PortalService,
   SupportersFormSubmission,
@@ -47,7 +56,7 @@ import { RoyalSubmittedFormDossier } from './RoyalSubmittedFormDossier';
 import { RoyalSupportersForm } from './RoyalSupportersForm';
 
 type CitizenAuthMode = 'login' | 'register' | 'check';
-type CitizenProfileTab = 'services' | 'forms' | 'identity';
+export type CitizenProfileTab = 'services' | 'forms' | 'notifications' | 'identity';
 type CitizenFormsSubTab = 'supporters' | 'submitted';
 type ServiceStatusFilter =
   | 'الكل'
@@ -62,6 +71,13 @@ interface Props {
   citizen: CitizenProfile | null;
   requests: PortalRequest[];
   services?: PortalService[];
+  notifications?: PortalNotification[];
+  unreadNotificationsCount?: number;
+  browserPushReady?: boolean;
+  requestedProfileTab?: CitizenProfileTab | null;
+  onRequestedProfileTabHandled?: () => void;
+  onMarkNotificationsRead?: () => void;
+  onOpenNotificationGate?: () => void;
   onSelectService?: (service: PortalService) => void;
   onCitizenSignedIn: (profile: CitizenProfile, reqs: PortalRequest[]) => void;
   onCitizenSignedOut: () => void;
@@ -85,6 +101,13 @@ export function CitizenPortalView({
   citizen,
   requests,
   services = [],
+  notifications = [],
+  unreadNotificationsCount = 0,
+  browserPushReady = false,
+  requestedProfileTab = null,
+  onRequestedProfileTabHandled,
+  onMarkNotificationsRead,
+  onOpenNotificationGate,
   onSelectService,
   onCitizenSignedIn,
   onCitizenSignedOut,
@@ -108,6 +131,7 @@ export function CitizenPortalView({
   const [serviceSearch, setServiceSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServiceStatusFilter>('الكل');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const pwaInstall = usePWAInstall();
 
   // Registration request form state
   const [regForm, setRegForm] = useState({
@@ -160,6 +184,15 @@ export function CitizenPortalView({
       setSelectedRequestId(requests[0].id);
     }
   }, [requests, selectedRequestId]);
+
+  useEffect(() => {
+    if (!requestedProfileTab) return;
+    setProfileTab(requestedProfileTab);
+    if (requestedProfileTab === 'notifications') {
+      onMarkNotificationsRead?.();
+    }
+    onRequestedProfileTabHandled?.();
+  }, [requestedProfileTab, onMarkNotificationsRead, onRequestedProfileTabHandled]);
 
   const serviceLookup = useMemo(() => {
     const map = new Map<string, PortalService>();
@@ -905,6 +938,28 @@ export function CitizenPortalView({
           <button
             type="button"
             role="tab"
+            aria-selected={profileTab === 'notifications'}
+            className={`citizen-workspace-tab ${profileTab === 'notifications' ? 'active' : ''}`}
+            onClick={() => {
+              setProfileTab('notifications');
+              onMarkNotificationsRead?.();
+            }}
+          >
+            <Bell size={17} />
+            <span>الإشعارات الرسمية</span>
+            {(unreadNotificationsCount > 0 || notifications.length > 0) && (
+              <span className="citizen-tab-count tabular-nums">
+                {(unreadNotificationsCount > 0
+                  ? unreadNotificationsCount
+                  : notifications.length
+                ).toLocaleString('ar-IQ')}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             aria-selected={profileTab === 'identity'}
             className={`citizen-workspace-tab ${profileTab === 'identity' ? 'active' : ''}`}
             onClick={() => setProfileTab('identity')}
@@ -1247,7 +1302,136 @@ export function CitizenPortalView({
           </div>
         )}
 
-        {/* ==================== TAB 3: PERSONAL IDENTITY DOSSIER ==================== */}
+        {/* ==================== TAB 3: OFFICIAL NOTIFICATIONS INBOX ==================== */}
+        {profileTab === 'notifications' && (
+          <div className="citizen-tab-panel" role="tabpanel">
+            <div className="citizen-notif-status-bar">
+              <div className="citizen-notif-status-copy">
+                <div className="citizen-notif-status-icon">
+                  <BellRing size={20} />
+                </div>
+                <div>
+                  <strong>
+                    {citizen.notificationsEnabled && browserPushReady
+                      ? 'الإشعارات الصوتية والفورية مفعّلة دائماً على هذا الهاتف'
+                      : citizen.notificationsEnabled
+                        ? 'حسابك مفعّل لتلقي الإشعارات الرسمية'
+                        : 'تنبيه: يرجى تفعيل الإشعارات لوصول التحديثات حتى والهاتف مغلق'}
+                  </strong>
+                  <small>
+                    تصلك إشعارات التعيينات، التسجيل الجديد، قطع الأراضي، وجميع التقديمات بالصوت والتفاصيل الكاملة.
+                  </small>
+                </div>
+              </div>
+
+              <div className="citizen-notif-status-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline-dark"
+                  onClick={async () => {
+                    await unlockNotificationAudio();
+                    const played = await playRoyalNotificationSound();
+                    if (played) {
+                      onNotice('تم تشغيل نغمة التنبيه الرسمية بنجاح.');
+                    }
+                  }}
+                >
+                  <Volume2 size={15} />
+                  <span>تجربة الصوت</span>
+                </button>
+
+                {(!citizen.notificationsEnabled || !browserPushReady) &&
+                  onOpenNotificationGate && (
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      onClick={onOpenNotificationGate}
+                    >
+                      <BellRing size={15} />
+                      <span>ربط هذا الهاتف بالإشعارات</span>
+                    </button>
+                  )}
+
+                {pwaInstall.canInstall && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void pwaInstall.promptInstall()}
+                  >
+                    <Download size={15} />
+                    <span>تثبيت البوابة كتطبيق</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {pwaInstall.showIosGuide && (
+              <div className="citizen-ios-install-hint">
+                <Smartphone size={18} />
+                <span>
+                  لضمان وصول الإشعارات والهاتف مغلق على آيفون (iPhone): اضغط
+                  على زر <b>المشاركة</b> في أسفل Safari ثم اختر{' '}
+                  <b>«إضافة إلى الشاشة الرئيسية»</b>.
+                </span>
+              </div>
+            )}
+
+            {notifications.length === 0 ? (
+              <div className="citizen-empty-card">
+                <Bell size={34} />
+                <h3>لا توجد إشعارات رسمية مرسلة حتى الآن</h3>
+                <p>
+                  سيتم عرض جميع الإشعارات الخاصة بالتعيينات والتسجيل الجديد وقطع الأراضي والخدمات هنا فور إرسالها مع تنبيه صوتي على جهازك.
+                </p>
+              </div>
+            ) : (
+              <div className="citizen-notif-feed">
+                {notifications.map((notif) => (
+                  <article key={notif.id} className="citizen-notif-card">
+                    {notif.imageUrl && (
+                      <div className="citizen-notif-media">
+                        <img
+                          src={notif.imageUrl}
+                          alt={notif.title}
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                    )}
+                    <div className="citizen-notif-body">
+                      <div className="citizen-notif-meta">
+                        <span className={`notif-cat-tag notif-cat-${notif.category}`}>
+                          {NOTIFICATION_CATEGORIES[notif.category]?.badgeText || 'إشعار رسمي'}
+                        </span>
+                        <span className="notif-audience-tag">
+                          {notif.targetMode === 'citizen'
+                            ? 'إشعار خاص بحسابك'
+                            : 'تعميم رسمي للمواطنين'}
+                        </span>
+                        <span className="muted tabular-nums">
+                          {new Date(notif.createdAt).toLocaleString('ar-IQ')}
+                        </span>
+                      </div>
+
+                      <h3>{notif.title}</h3>
+                      <p className="citizen-notif-text">{notif.body}</p>
+
+                      <div className="citizen-notif-foot">
+                        <span>صادر عن: {notif.createdByName || 'إدارة مجموعة المركز'}</span>
+                        {notif.playSound && (
+                          <span className="citizen-notif-sound-badge">
+                            <Volume2 size={13} /> إشعار صوتي
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 4: PERSONAL IDENTITY DOSSIER ==================== */}
         {profileTab === 'identity' && (
           <div className="citizen-tab-panel" role="tabpanel">
             <section className="royal-card citizen-identity-dossier">
