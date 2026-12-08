@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Bell,
   BellRing,
   CheckCircle2,
   Image as ImageIcon,
+  RefreshCw,
   Send,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
@@ -21,8 +24,8 @@ import {
 } from '../data/portalAssets';
 import { playRoyalNotificationSound, unlockNotificationAudio } from '../lib/notificationSound';
 import {
+  checkPushDispatchServerStatusAdmin,
   deleteNotificationAdmin,
-  ensureServerVapidPublicKeyAdmin,
   listCitizenPushSubscriptionsAdmin,
   listNotificationsAdmin,
   NOTIFICATION_CATEGORIES,
@@ -98,6 +101,11 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
   const [sending, setSending] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [serverStatus, setServerStatus] = useState<{
+    checking: boolean;
+    ok: boolean;
+    error?: string;
+  }>({ checking: true, ok: false });
   const [lastReport, setLastReport] = useState<{
     title: string;
     deliveredCount: number;
@@ -107,6 +115,16 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const verifyPushServer = async () => {
+    setServerStatus((prev) => ({ ...prev, checking: true }));
+    const res = await checkPushDispatchServerStatusAdmin();
+    setServerStatus({
+      checking: false,
+      ok: res.ok,
+      error: res.error,
+    });
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -126,7 +144,7 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
 
   useEffect(() => {
     void loadData();
-    void ensureServerVapidPublicKeyAdmin();
+    void verifyPushServer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -324,6 +342,53 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
         </div>
       </div>
 
+      {/* Push Server Status Diagnostic Strip */}
+      <div
+        className={`notif-server-status ${
+          serverStatus.checking
+            ? 'checking'
+            : serverStatus.ok
+              ? 'ready'
+              : 'warning'
+        }`}
+        role="status"
+      >
+        <div className="notif-server-status-info">
+          {serverStatus.checking ? (
+            <RefreshCw size={17} className="spin" />
+          ) : serverStatus.ok ? (
+            <ShieldCheck size={17} />
+          ) : (
+            <AlertTriangle size={17} />
+          )}
+          <div>
+            <strong>
+              {serverStatus.checking
+                ? 'جارٍ التحقق من جاهزية خادم الإشعارات الفورية ومفاتيح VAPID…'
+                : serverStatus.ok
+                  ? 'خادم الدفع الخلفي (Web Push & VAPID) متصل وجاهز للإرسال إلى الهواتف'
+                  : 'تنبيه: تعذر الوصول إلى خدمة الدفع الخلفي (/api/push-dispatch)'}
+            </strong>
+            {!serverStatus.checking && !serverStatus.ok && (
+              <small>
+                تصل الإشعارات داخل حساب المواطن بالصوت فورياً، أما التنبيه خارج التطبيق فيتطلب عمل الدالة على Cloudflare Pages
+                {serverStatus.error ? ` (${serverStatus.error})` : ''}.
+              </small>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-light"
+          onClick={() => void verifyPushServer()}
+          disabled={serverStatus.checking}
+          style={{ padding: '6px 12px', fontSize: 12 }}
+        >
+          <RefreshCw size={13} />
+          <span>إعادة الفحص</span>
+        </button>
+      </div>
+
       {lastReport && (
         <div className="notif-dispatch-banner" role="status">
           <CheckCircle2 size={20} />
@@ -335,6 +400,11 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                 ? ` · تم دفع الإشعار فورياً إلى ${lastReport.deliveredCount.toLocaleString('ar-IQ')} من أصل ${lastReport.targetDevices.toLocaleString('ar-IQ')} جهاز مشترك بالخلفية.`
                 : ' · سيصل لأجهزة المواطنين بمجرد تفعيلهم لاستقبال تنبيهات المتصفح.'}
             </p>
+            {lastReport.pushWarning && (
+              <p className="notif-dispatch-warning">
+                ملاحظة الدفع الخلفي: {lastReport.pushWarning}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -505,6 +575,12 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                 </button>
               ))}
             </div>
+
+            {previewSafeImage.startsWith('data:') && (
+              <p className="notif-image-data-hint">
+                تظهر الصورة المرفوعة بجودتها الكاملة داخل تبويب إشعارات المواطن، ولضمان سرعة وصول تنبيه شاشة القفل يُنصح باستخدام رابط https أو أحد القوالب الجاهزة لعرض الصورة المصغّرة خارج المتصفح.
+              </p>
+            )}
           </div>
 
           <label className="notif-sound-check">

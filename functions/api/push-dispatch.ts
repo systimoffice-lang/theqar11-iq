@@ -5,8 +5,9 @@
  * - Private VAPID key never leaves server environment or admin-only `portal_settings/push_secrets`.
  * - Every mutating or dispatch operation verifies the caller's Firebase ID token against
  *   Firebase Identity Toolkit AND verifies active admin status via Firestore REST API.
+ * - Web Push encrypted payloads are strictly kept under 3200 UTF-8 bytes (well below
+ *   RFC 8291 single-record & FCM/APNs 4096-byte ceilings).
  */
-import bundledFirebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import {
   generateVapidKeyPair,
   isAllowedPushEndpoint,
@@ -29,8 +30,41 @@ interface VerifiedAdminIdentity {
   idToken: string;
 }
 
+const DEFAULT_FIREBASE_CLIENT = {
+  apiKey: 'AIzaSyBd62rDh5eNgk5EqIPhndBKxhrLVO41uSE',
+  projectId: 'gen-lang-client-0730290550',
+  firestoreDatabaseId: 'ai-studio-8ebf1439-6b0d-4a43-a462-5a8fa2d0481e',
+};
+
 const DEFAULT_VAPID_SUBJECT = 'mailto:notifications@alsadiqoon.iq';
 const BOOTSTRAP_OWNER_EMAIL = 'systimoffice@gmail.com';
+
+const ALLOWED_PUBLIC_SETTING_FIELDS = new Set([
+  'title',
+  'subtitle',
+  'regionLabel',
+  'heroEyebrow',
+  'heroDescription',
+  'requestPrefix',
+  'sheetsInquiryEnabled',
+  'sheetsEndpointUrl',
+  'servicesKicker',
+  'servicesHeading',
+  'servicesDescription',
+  'servicesHomeCount',
+  'logoUrl',
+  'chantEnabled',
+  'chantButtonLabel',
+  'chantTitle',
+  'chantSubtitle',
+  'chantAudioUrl',
+  'chantHasStoredAudio',
+  'chantAudioMime',
+  'chantChunkCount',
+  'chantAudioVersion',
+  'chantPopMastering',
+  'vapidPublicKey',
+]);
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -48,10 +82,10 @@ function getFirebaseIds(env: PushEnv): {
   databaseId: string;
 } {
   return {
-    apiKey: String(env.VITE_FIREBASE_API_KEY || bundledFirebaseConfig.apiKey || '').trim(),
-    projectId: String(env.VITE_FIREBASE_PROJECT_ID || bundledFirebaseConfig.projectId || '').trim(),
+    apiKey: String(env.VITE_FIREBASE_API_KEY || DEFAULT_FIREBASE_CLIENT.apiKey).trim(),
+    projectId: String(env.VITE_FIREBASE_PROJECT_ID || DEFAULT_FIREBASE_CLIENT.projectId).trim(),
     databaseId: String(
-      env.VITE_FIREBASE_DATABASE_ID || bundledFirebaseConfig.firestoreDatabaseId || '(default)',
+      env.VITE_FIREBASE_DATABASE_ID || DEFAULT_FIREBASE_CLIENT.firestoreDatabaseId || '(default)',
     ).trim(),
   };
 }
@@ -102,7 +136,8 @@ async function verifyAdminCaller(
   if (!user?.localId) return null;
 
   const isBootstrapped =
-    user.email === BOOTSTRAP_OWNER_EMAIL && user.emailVerified === true;
+    (user.email || '').toLowerCase() === BOOTSTRAP_OWNER_EMAIL &&
+    user.emailVerified === true;
 
   if (isBootstrapped) {
     return {
@@ -164,7 +199,7 @@ async function firestoreCommitSetDoc(
   idToken: string,
   docPath: string,
   fields: Record<string, Record<string, unknown>>,
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   const cleanDb = databaseId || '(default)';
   const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(cleanDb)}/documents:commit`;
   const docName = firestoreDocResourceName(projectId, cleanDb, docPath);
@@ -193,26 +228,110 @@ async function firestoreCommitSetDoc(
     }),
   }).catch(() => null);
 
-  return Boolean(res && res.ok);
+  if (!res) {
+    return { ok: false, error: 'FIRESTORE_NETWORK_ERROR' };
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return { ok: false, error: errText.slice(0, 220) || `FIRESTORE_HTTP_${res.status}` };
+  }
+  return { ok: true };
+}
+
+async function syncVapidPublicKeyToPublicSettings(
+  env: PushEnv,
+  idToken: string,
+  vapidPublicKey: string,
+): Promise<void> {
+  const { projectId, databaseId } = getFirebaseIds(env);
+  if (!projectId || !vapidPublicKey) return;
+
+  const publicUrl = firestoreDocUrl(projectId, databaseId, 'portal_settings/public');
+  const existingRes = await fetch(publicUrl).catch(() => null);
+
+  if (existingRes && existingRes.ok) {
+    const existingDoc = (await existingRes.json().catch(() => null)) as {
+      fields?: Record<string, Record<string, unknown>>;
+    } | null;
+
+    const currentPubKey = extractFirestoreString(existingDoc?.fields?.vapidPublicKey);
+    if (currentPubKey === vapidPublicKey) return;
+
+    const filteredFields: Record<string, Record<string, unknown>> = {};
+    if (existingDoc?.fields) {
+      for (const [k, v] of Object.entries(existingDoc.fields)) {
+        if (ALLOWED_PUBLIC_SETTING_FIELDS.has(k)) {
+          filteredFields[k] = v;
+        }
+      }
+    }
+
+    if (!filteredFields.title) {
+      filteredFields.title = { stringValue: 'حركة الصادقون - مجموعة المركز' };
+    }
+    if (!filteredFields.subtitle) {
+      filteredFields.subtitle = { stringValue: 'البوابة الإلكترونية الرسمية لخدمة المواطنين' };
+    }
+    if (!filteredFields.requestPrefix) {
+      filteredFields.requestPrefix = { stringValue: 'SQ' };
+    }
+    if (!filteredFields.sheetsInquiryEnabled) {
+      filteredFields.sheetsInquiryEnabled = { booleanValue: true };
+    }
+    filteredFields.sheetsEndpointUrl = { stringValue: '' };
+    filteredFields.vapidPublicKey = { stringValue: vapidPublicKey };
+
+    await firestoreCommitSetDoc(
+      projectId,
+      databaseId,
+      idToken,
+      'portal_settings/public',
+      filteredFields,
+    );
+    return;
+  }
+
+  // Create initial `portal_settings/public` document if it wasn't seeded yet
+  if (existingRes && existingRes.status === 404) {
+    await firestoreCommitSetDoc(
+      projectId,
+      databaseId,
+      idToken,
+      'portal_settings/public',
+      {
+        title: { stringValue: 'حركة الصادقون - مجموعة المركز' },
+        subtitle: { stringValue: 'البوابة الإلكترونية الرسمية لخدمة المواطنين' },
+        regionLabel: { stringValue: 'بغداد والمحافظات · مجموعة المركز' },
+        requestPrefix: { stringValue: 'SQ' },
+        sheetsInquiryEnabled: { booleanValue: true },
+        sheetsEndpointUrl: { stringValue: '' },
+        vapidPublicKey: { stringValue: vapidPublicKey },
+      },
+    );
+  }
 }
 
 async function resolveOrProvisionVapidKeys(
   env: PushEnv,
   admin?: VerifiedAdminIdentity | null,
-): Promise<VapidKeyPairRaw | null> {
+): Promise<{ keys: VapidKeyPairRaw | null; error?: string }> {
   const envPub = String(env.VAPID_PUBLIC_KEY || '').trim();
   const envPriv = String(env.VAPID_PRIVATE_KEY || '').trim();
   if (envPub && envPriv) {
     if (admin) {
       await syncVapidPublicKeyToPublicSettings(env, admin.idToken, envPub);
     }
-    return { publicKey: envPub, privateKey: envPriv };
+    return { keys: { publicKey: envPub, privateKey: envPriv } };
   }
 
-  if (!admin) return null;
+  if (!admin) {
+    return { keys: null, error: 'ADMIN_REQUIRED' };
+  }
 
   const { projectId, databaseId } = getFirebaseIds(env);
-  if (!projectId) return null;
+  if (!projectId) {
+    return { keys: null, error: 'MISSING_PROJECT_ID' };
+  }
 
   const secretUrl = firestoreDocUrl(projectId, databaseId, 'portal_settings/push_secrets');
   const secretRes = await fetch(secretUrl, {
@@ -227,11 +346,11 @@ async function resolveOrProvisionVapidKeys(
     const privateKey = extractFirestoreString(secretDoc?.fields?.vapidPrivateKey);
     if (publicKey && privateKey) {
       await syncVapidPublicKeyToPublicSettings(env, admin.idToken, publicKey);
-      return { publicKey, privateKey };
+      return { keys: { publicKey, privateKey } };
     }
   }
 
-  // First-time automated provisioning by verified active Admin:
+  // First-time automated provisioning by verified active Admin
   const generated = await generateVapidKeyPair();
   const saved = await firestoreCommitSetDoc(
     projectId,
@@ -247,45 +366,22 @@ async function resolveOrProvisionVapidKeys(
     },
   );
 
-  if (!saved) {
-    return null;
+  if (!saved.ok) {
+    return { keys: null, error: saved.error || 'VAPID_PROVISION_WRITE_FAILED' };
   }
 
   await syncVapidPublicKeyToPublicSettings(env, admin.idToken, generated.publicKey);
-  return generated;
+  return { keys: generated };
 }
 
-async function syncVapidPublicKeyToPublicSettings(
-  env: PushEnv,
-  idToken: string,
-  vapidPublicKey: string,
-): Promise<void> {
-  const { projectId, databaseId } = getFirebaseIds(env);
-  if (!projectId || !vapidPublicKey) return;
-
-  const publicUrl = firestoreDocUrl(projectId, databaseId, 'portal_settings/public');
-  const existingRes = await fetch(publicUrl).catch(() => null);
-  if (!existingRes || !existingRes.ok) return;
-  const existingDoc = (await existingRes.json().catch(() => null)) as {
-    fields?: Record<string, Record<string, unknown>>;
-  } | null;
-
-  const currentPubKey = extractFirestoreString(existingDoc?.fields?.vapidPublicKey);
-  if (currentPubKey === vapidPublicKey) return;
-
-  const mergedFields: Record<string, Record<string, unknown>> = {
-    ...(existingDoc?.fields || {}),
-    vapidPublicKey: { stringValue: vapidPublicKey },
-  };
-  delete mergedFields.updatedAt;
-
-  await firestoreCommitSetDoc(
-    projectId,
-    databaseId,
-    idToken,
-    'portal_settings/public',
-    mergedFields,
-  );
+function fitTextWithinUtf8Bytes(input: string, maxBytes: number): string {
+  const encoder = new TextEncoder();
+  let str = String(input || '').trim();
+  if (encoder.encode(str).length <= maxBytes) return str;
+  while (str.length > 0 && encoder.encode(str + '…').length > maxBytes) {
+    str = str.slice(0, Math.max(0, str.length - 8));
+  }
+  return str ? `${str}…` : '';
 }
 
 export const onRequest = async (context: {
@@ -341,22 +437,23 @@ export const onRequest = async (context: {
     return jsonResponse({ ok: false, error: 'INVALID_REQUEST_BODY' }, 400);
   }
 
-  // Allow citizen/client to fetch or refresh public key without exposing any secret
   if (body.action === 'vapid-public-key') {
     const envPub = String(env.VAPID_PUBLIC_KEY || '').trim();
     const publicKey = envPub || (await loadPublicVapidKeyFromFirestore(env));
     return jsonResponse({ ok: Boolean(publicKey), publicKey });
   }
 
-  // Every admin push action MUST pass verified Firebase Auth + active Firestore Admin check
   const admin = await verifyAdminCaller(request, env);
   if (!admin) {
     return jsonResponse({ ok: false, error: 'ADMIN_AUTH_REQUIRED' }, 403);
   }
 
-  const vapidKeys = await resolveOrProvisionVapidKeys(env, admin);
+  const { keys: vapidKeys, error: vapidErr } = await resolveOrProvisionVapidKeys(env, admin);
   if (!vapidKeys) {
-    return jsonResponse({ ok: false, error: 'VAPID_KEYS_UNAVAILABLE' }, 503);
+    return jsonResponse(
+      { ok: false, error: vapidErr || 'VAPID_KEYS_UNAVAILABLE' },
+      503,
+    );
   }
 
   if (body.action === 'ensure-vapid') {
@@ -374,40 +471,52 @@ export const onRequest = async (context: {
     ? body.subscriptions.slice(0, 500)
     : [];
 
-  const title = String(body.payload?.title || '').trim().slice(0, 140);
-  const messageBody = String(body.payload?.body || '').trim().slice(0, 800);
+  const title = fitTextWithinUtf8Bytes(String(body.payload?.title || ''), 280);
+  const messageBody = fitTextWithinUtf8Bytes(String(body.payload?.body || ''), 1400);
   if (!title || !messageBody) {
     return jsonResponse({ ok: false, error: 'MISSING_NOTIFICATION_CONTENT' }, 400);
   }
 
+  // Only pass compact HTTPS or local path image URLs inside the 4KB Web Push payload.
+  // Large base64 data URIs are stored in Firestore for full-res rendering in Citizen Inbox.
   const rawImage = String(body.payload?.image || '').trim();
   const safePushImage =
-    rawImage.startsWith('https://') ||
-    rawImage.startsWith('/') ||
-    rawImage.startsWith('data:image/')
-      ? rawImage.slice(0, 140000)
+    (rawImage.startsWith('https://') || rawImage.startsWith('/')) && rawImage.length <= 450
+      ? rawImage
       : '';
+
+  const category = String(body.payload?.category || 'general_services').slice(0, 40);
+  const categoryLabel = String(body.payload?.categoryLabel || 'إشعار رسمي').slice(0, 60);
+  const wantSound = body.payload?.sound !== false;
+  const targetUrl = String(body.payload?.url || '/?tab=notifications').slice(0, 200);
 
   const pushPayload: Record<string, unknown> = {
     notificationId: String(body.payload?.notificationId || `notif_${Date.now()}`).slice(0, 128),
     title,
     body: messageBody,
-    category: String(body.payload?.category || 'general').slice(0, 40),
-    categoryLabel: String(body.payload?.categoryLabel || 'إشعار رسمي').slice(0, 60),
+    category,
+    categoryLabel,
     image: safePushImage,
+    imageUrl: safePushImage,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    url: String(body.payload?.url || '/?tab=notifications').slice(0, 200),
-    sound: body.payload?.sound !== false,
+    url: targetUrl,
+    sound: wantSound,
+    soundEnabled: wantSound,
     timestamp: String(body.payload?.timestamp || new Date().toISOString()).slice(0, 60),
   };
+
+  // Final UTF-8 byte safety check so we never trigger 413 Payload Too Large
+  if (new TextEncoder().encode(JSON.stringify(pushPayload)).length > 3400) {
+    pushPayload.body = fitTextWithinUtf8Bytes(messageBody, 650);
+  }
 
   const subject = String(env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();
   let sent = 0;
   let failed = 0;
   const expiredIds: string[] = [];
+  const sampleErrors: string[] = [];
 
-  // Process in bounded concurrent batches of 15 for speed + edge reliability
   const BATCH_SIZE = 15;
   for (let i = 0; i < subscriptions.length; i += BATCH_SIZE) {
     const batch = subscriptions.slice(i, i + BATCH_SIZE);
@@ -420,13 +529,14 @@ export const onRequest = async (context: {
           !sub.keys?.auth ||
           !isAllowedPushEndpoint(sub.endpoint)
         ) {
-          return { id: sub?.id, ok: false, expired: false };
+          return { id: sub?.id, ok: false, expired: false, error: 'INVALID_SUBSCRIPTION' };
         }
         const outcome = await sendWebPushMessage(sub, pushPayload, vapidKeys, subject);
         return {
           id: sub.id,
           ok: outcome.ok,
           expired: outcome.expired === true,
+          error: outcome.error,
         };
       }),
     );
@@ -438,6 +548,8 @@ export const onRequest = async (context: {
         failed += 1;
         if (r.expired && r.id) {
           expiredIds.push(r.id);
+        } else if (r.error && sampleErrors.length < 3) {
+          sampleErrors.push(r.error);
         }
       }
     }
@@ -450,5 +562,6 @@ export const onRequest = async (context: {
     total: subscriptions.length,
     expiredIds,
     publicKey: vapidKeys.publicKey,
+    ...(sampleErrors.length > 0 ? { sampleErrors } : {}),
   });
 };

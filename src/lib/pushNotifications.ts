@@ -65,8 +65,11 @@ export async function registerPortalServiceWorker(): Promise<ServiceWorkerRegist
   }
   if (!swRegistrationPromise) {
     swRegistrationPromise = navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
-      .then((reg) => reg)
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((reg) => {
+        void reg.update().catch(() => undefined);
+        return reg;
+      })
       .catch(() => null);
   }
   return swRegistrationPromise;

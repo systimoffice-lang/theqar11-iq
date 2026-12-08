@@ -121,8 +121,10 @@ export default function App() {
   const [citizenNotifications, setCitizenNotifications] = useState<PortalNotification[]>([]);
   const [notifLastReadIso, setNotifLastReadIso] = useState<string>('');
   const [showNotificationGateModal, setShowNotificationGateModal] = useState(false);
+  const [notifGateDismissed, setNotifGateDismissed] = useState(false);
   const [browserPushReady, setBrowserPushReady] = useState(false);
   const [requestedCitizenTab, setRequestedCitizenTab] = useState<CitizenProfileTab | null>(null);
+  const requestedCitizenTabRef = useRef<CitizenProfileTab | null>(null);
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
   const notificationsHydratedRef = useRef(false);
 
@@ -186,7 +188,9 @@ export default function App() {
 
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('tab') === 'notifications') {
+      const reqTab = params.get('tab') || params.get('citizenTab');
+      if (reqTab === 'notifications') {
+        requestedCitizenTabRef.current = 'notifications';
         setRequestedCitizenTab('notifications');
       }
     } catch {
@@ -208,6 +212,7 @@ export default function App() {
             setNotice(`إشعار رسمي جديد: ${data.payload.title}`);
           }
         } else if (data.type === 'PORTAL_NOTIFICATION_OPEN') {
+          requestedCitizenTabRef.current = 'notifications';
           setRequestedCitizenTab('notifications');
           setTab((curr) => (curr === 'citizen' ? curr : 'citizen'));
         }
@@ -228,6 +233,7 @@ export default function App() {
         setCitizenRequests([]);
         setCitizenNotifications([]);
         setShowNotificationGateModal(false);
+        setNotifGateDismissed(false);
         return;
       }
 
@@ -250,7 +256,7 @@ export default function App() {
           setCitizenProfile(cit);
           const reqs = await loadMyCitizenRequests(user.uid);
           setCitizenRequests(reqs);
-          if (requestedCitizenTab === 'notifications') {
+          if (requestedCitizenTabRef.current === 'notifications') {
             setTab('citizen');
           }
           return;
@@ -260,10 +266,29 @@ export default function App() {
       }
     });
     return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Mandatory first-time notification activation + real-time notification listener for signed-in citizens
+  // Optional one-time notification prompt (can be dismissed with X without blocking access)
+  useEffect(() => {
+    if (!citizenProfile) {
+      setShowNotificationGateModal(false);
+      return;
+    }
+    if (citizenProfile.notificationsEnabled) {
+      setShowNotificationGateModal(false);
+    } else if (!notifGateDismissed) {
+      setShowNotificationGateModal(true);
+    }
+  }, [citizenProfile?.uid, citizenProfile?.notificationsEnabled, notifGateDismissed]);
+
+  // Open citizen notifications tab if navigated via a notification deep link
+  useEffect(() => {
+    if (citizenProfile && requestedCitizenTab === 'notifications') {
+      setTab('citizen');
+    }
+  }, [citizenProfile?.uid, requestedCitizenTab]);
+
+  // Real-time notification listener + silent push sync for signed-in citizens
   useEffect(() => {
     if (!citizenProfile) {
       seenNotificationIdsRef.current.clear();
@@ -288,10 +313,7 @@ export default function App() {
 
     void hasActivePushSubscriptionOnDevice().then(setBrowserPushReady);
 
-    if (!citizenProfile.notificationsEnabled) {
-      setShowNotificationGateModal(true);
-    } else {
-      setShowNotificationGateModal(false);
+    if (citizenProfile.notificationsEnabled) {
       void syncPushSubscriptionSilentlyIfGranted(
         citizenProfile,
         settings.vapidPublicKey,
@@ -579,6 +601,11 @@ export default function App() {
             >
               <Users size={16} />
               <span>{citizenProfile ? 'ملفي الشخصي' : 'دخول المواطنين'}</span>
+              {citizenProfile && unreadNotificationsCount > 0 && (
+                <span className="nav-notif-badge tabular-nums">
+                  {unreadNotificationsCount.toLocaleString('ar-IQ')}
+                </span>
+              )}
             </button>
             {adminProfile && (
               <button
@@ -1116,15 +1143,21 @@ export default function App() {
           unreadNotificationsCount={unreadNotificationsCount}
           browserPushReady={browserPushReady}
           requestedProfileTab={requestedCitizenTab}
-          onRequestedProfileTabHandled={() => setRequestedCitizenTab(null)}
+          onRequestedProfileTabHandled={() => {
+            requestedCitizenTabRef.current = null;
+            setRequestedCitizenTab(null);
+          }}
           onMarkNotificationsRead={handleMarkNotificationsRead}
-          onOpenNotificationGate={() => setShowNotificationGateModal(true)}
+          onOpenNotificationGate={() => {
+            setNotifGateDismissed(false);
+            setShowNotificationGateModal(true);
+          }}
           onSelectService={(svc) => setActiveService(svc)}
           onCitizenSignedIn={(profile, reqs) => {
             setCitizenProfile(profile);
             setCitizenRequests(reqs);
             setPage('citizen');
-            if (!profile.notificationsEnabled) {
+            if (!profile.notificationsEnabled && !notifGateDismissed) {
               setShowNotificationGateModal(true);
             }
           }}
@@ -1133,6 +1166,7 @@ export default function App() {
             setCitizenRequests([]);
             setCitizenNotifications([]);
             setShowNotificationGateModal(false);
+            setNotifGateDismissed(false);
             setPage('home');
           }}
           onRequestsRefreshed={(reqs) => setCitizenRequests(reqs)}
@@ -1306,8 +1340,13 @@ export default function App() {
                 : prev,
             );
             setShowNotificationGateModal(false);
+            setNotifGateDismissed(false);
             const activeSub = await hasActivePushSubscriptionOnDevice();
             setBrowserPushReady(activeSub);
+          }}
+          onDismiss={() => {
+            setNotifGateDismissed(true);
+            setShowNotificationGateModal(false);
           }}
           onNotice={setNotice}
         />

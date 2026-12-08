@@ -3140,9 +3140,15 @@ export async function listCitizenPushSubscriptionsAdmin(): Promise<
   }
 }
 
-export async function ensureServerVapidPublicKeyAdmin(): Promise<string> {
+export async function checkPushDispatchServerStatusAdmin(): Promise<{
+  ok: boolean;
+  publicKey: string;
+  error?: string;
+}> {
   const user = auth.currentUser;
-  if (!user) return '';
+  if (!user) {
+    return { ok: false, publicKey: '', error: 'ADMIN_NOT_SIGNED_IN' };
+  }
   try {
     const idToken = await user.getIdToken();
     const res = await fetch('/api/push-dispatch', {
@@ -3153,15 +3159,44 @@ export async function ensureServerVapidPublicKeyAdmin(): Promise<string> {
       },
       body: JSON.stringify({ action: 'ensure-vapid' }),
     });
-    if (!res.ok) return '';
+
     const data = (await res.json().catch(() => null)) as {
       ok?: boolean;
       publicKey?: string;
+      error?: string;
     } | null;
-    return data?.ok && data.publicKey ? data.publicKey : '';
+
+    if (!res.ok || !data?.ok || !data.publicKey) {
+      return {
+        ok: false,
+        publicKey: '',
+        error: data?.error || `HTTP_${res.status}`,
+      };
+    }
+
+    // Belt-and-suspenders: ensure `portal_settings/public` carries the VAPID public key
+    try {
+      const pubRef = doc(db, 'portal_settings', 'public');
+      const pubSnap = await getDoc(pubRef);
+      if (pubSnap.exists() && String(pubSnap.data()?.vapidPublicKey || '') !== data.publicKey) {
+        await updateDoc(pubRef, {
+          vapidPublicKey: data.publicKey.slice(0, 200),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-fatal if server REST write already succeeded
+    }
+
+    return { ok: true, publicKey: data.publicKey };
   } catch {
-    return '';
+    return { ok: false, publicKey: '', error: 'PUSH_ENDPOINT_UNREACHABLE' };
   }
+}
+
+export async function ensureServerVapidPublicKeyAdmin(): Promise<string> {
+  const res = await checkPushDispatchServerStatusAdmin();
+  return res.ok ? res.publicKey : '';
 }
 
 export async function sendPortalNotificationAdmin(input: {
@@ -3302,6 +3337,7 @@ export async function sendPortalNotificationAdmin(input: {
         sent?: number;
         failed?: number;
         expiredIds?: string[];
+        sampleErrors?: string[];
         error?: string;
       } | null;
 
@@ -3325,6 +3361,10 @@ export async function sendPortalNotificationAdmin(input: {
               deleteDoc(doc(db, 'citizen_push_subscriptions', subId)).catch(() => undefined),
             ),
           );
+        }
+
+        if (deliveredCount === 0 && failedCount > 0 && dispatchData.sampleErrors?.length) {
+          pushWarning = dispatchData.sampleErrors[0];
         }
       } else {
         pushWarning = dispatchData?.error || `HTTP_${res.status}`;

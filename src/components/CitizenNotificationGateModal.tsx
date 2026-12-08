@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Smartphone,
   Volume2,
+  X,
 } from 'lucide-react';
 import { activateCitizenNotificationsComplete } from '../lib/pushNotifications';
 import type { CitizenProfile } from '../types/portal';
@@ -17,6 +18,7 @@ interface Props {
   citizen: CitizenProfile;
   vapidPublicKey?: string;
   onActivated: (optInAt: string) => void;
+  onDismiss: () => void;
   onNotice: (msg: string) => void;
 }
 
@@ -24,12 +26,23 @@ export function CitizenNotificationGateModal({
   citizen,
   vapidPublicKey,
   onActivated,
+  onDismiss,
   onNotice,
 }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [phase, setPhase] = useState<
     'prompt' | 'denied' | 'ios_home_screen_required'
   >('prompt');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onDismiss();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onDismiss]);
 
   const handleActivate = async () => {
     if (submitting) return;
@@ -42,7 +55,7 @@ export function CitizenNotificationGateModal({
 
       if (result.status === 'denied') {
         setPhase('denied');
-        onNotice('يرجى السماح بالإشعارات من إعدادات المتصفح ليتم فتح حسابك وتلقي التنبيهات.');
+        onNotice('المتصفح يحظر الإشعارات حالياً. يمكنك تفعيلها من الإعدادات أو إغلاق النافذة مؤقتاً.');
         return;
       }
 
@@ -55,11 +68,11 @@ export function CitizenNotificationGateModal({
       onNotice(
         result.pushSubscribed
           ? 'تم تفعيل الإشعارات الصوتية والفورية بشكل دائم لحسابك وهاتفك.'
-          : 'تم تفعيل الإشعارات الدائمة في حسابك بنجاح.',
+          : 'تم تفعيل إشعارات البوابة داخل حسابك بنجاح.',
       );
       onActivated(nowIso);
     } catch {
-      onNotice('حدث خطأ أثناء تفعيل الإشعارات. يرجى إعادة المحاولة.');
+      onNotice('حدث خطأ أثناء تفعيل الإشعارات. يمكنك إعادة المحاولة أو المتابعة.');
     } finally {
       setSubmitting(false);
     }
@@ -71,15 +84,26 @@ export function CitizenNotificationGateModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="citizen-notif-gate-title"
+      onClick={onDismiss}
     >
-      <div className="modal notif-gate-modal">
+      <div className="modal notif-gate-modal" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className="modal-close"
+          onClick={onDismiss}
+          aria-label="إغلاق نافذة الإشعارات"
+          title="إغلاق"
+        >
+          <X size={20} />
+        </button>
+
         <div className="notif-gate-seal" aria-hidden="true">
           <div className="notif-gate-pulse" />
           <BellRing size={30} />
         </div>
 
         <span className="notif-gate-kicker">
-          <Crown size={14} /> تفعيل إلزامي لمرة واحدة فقط
+          <Crown size={14} /> تنبيهات البوابة الرسمية (اختياري)
         </span>
 
         <h2 id="citizen-notif-gate-title">
@@ -116,8 +140,8 @@ export function CitizenNotificationGateModal({
           <div className="notif-gate-pillar">
             <ShieldCheck size={17} />
             <div>
-              <strong>يُطلب لمرة واحدة ويبقى مفعّلاً دائماً</strong>
-              <small>لن يُطلب منك هذا التفعيل مرة أخرى بعد التأكيد</small>
+              <strong>يُفعّل لمرة واحدة ويبقى محفوظاً لحسابك</strong>
+              <small>يمكنك التخطي الآن وتفعيله في أي وقت من ملفك الشخصي</small>
             </div>
           </div>
         </div>
@@ -129,8 +153,8 @@ export function CitizenNotificationGateModal({
               <strong>تم حظر الإشعارات في المتصفح مسبقاً</strong>
               <p>
                 اضغط على أيقونة القفل أو الإعدادات بجانب عنوان الموقع في الأعلى ← اختر
-                <b> «الإشعارات (Notifications)» ← «السماح (Allow)»</b>، ثم اضغط
-                على زر التحقق أدناه.
+                <b> «الإشعارات (Notifications)» ← «السماح (Allow)»</b>، أو اضغط إغلاق
+                للمتابعة وتصفح ملفك الشخصي.
               </p>
             </div>
           </div>
@@ -142,11 +166,10 @@ export function CitizenNotificationGateModal({
             <div>
               <strong>تفعيل الإشعارات على أجهزة الآيفون (iOS)</strong>
               <p>
-                لكي تصلك الإشعارات بالصوت والهاتف مغلق على iPhone، اضغط على زر{' '}
+                لكي تصلك الإشعارات والهاتف مغلق على iPhone، اضغط على زر{' '}
                 <Share size={13} style={{ display: 'inline', verticalAlign: 'middle' }} />{' '}
-                <b>المشاركة</b> في أسفل المتصفح ثم اختر{' '}
-                <b>«إضافة إلى الشاشة الرئيسية» (Add to Home Screen)</b> وافتح
-                التطبيق منها لتفعيل التنبيهات دائماً.
+                <b>المشاركة</b> في أسفل Safari ثم اختر{' '}
+                <b>«إضافة إلى الشاشة الرئيسية» (Add to Home Screen)</b>.
               </p>
             </div>
           </div>
@@ -172,7 +195,7 @@ export function CitizenNotificationGateModal({
           {phase === 'ios_home_screen_required' && (
             <button
               type="button"
-              className="btn btn-light"
+              className="btn btn-outline-dark"
               onClick={async () => {
                 setSubmitting(true);
                 try {
@@ -189,6 +212,14 @@ export function CitizenNotificationGateModal({
               تفعيل تنبيهات الحساب داخل البوابة والمتابعة
             </button>
           )}
+
+          <button
+            type="button"
+            className="btn btn-light"
+            onClick={onDismiss}
+          >
+            لاحقاً (تخطي وإغلاق النافذة)
+          </button>
         </div>
       </div>
     </div>

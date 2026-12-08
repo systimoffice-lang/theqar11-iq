@@ -161,6 +161,16 @@ button {
   color: #07513f;
 }
 
+.nav-notif-badge {
+  background: #b91c1c;
+  color: #fff;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.3;
+}
+
 .mobile-toggle {
   display: none;
   border: 0;
@@ -2948,6 +2958,46 @@ th {
   border-color: #e5c66f;
 }
 
+.citizen-hero-notif-btn {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f9f3e2;
+  border: 1px solid rgba(229, 198, 111, 0.45);
+  padding: 10px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.citizen-hero-notif-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: #f3d882;
+}
+
+.citizen-hero-notif-btn.has-unread {
+  background: rgba(185, 28, 28, 0.26);
+  border-color: #fca5a5;
+  color: #fff5f5;
+}
+
+.citizen-hero-notif-count {
+  background: #c8a44d;
+  color: #082e24;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.citizen-hero-notif-btn.has-unread .citizen-hero-notif-count {
+  background: #ef4444;
+  color: #fff;
+}
+
 .citizen-kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3616,6 +3666,71 @@ th {
   margin-top: 2px;
 }
 
+.notif-server-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 15px;
+  border-radius: 12px;
+  border: 1px solid #dfd6be;
+  background: #fbf9f2;
+  font-size: 12.5px;
+}
+
+.notif-server-status.ready {
+  background: #eff8f2;
+  border-color: #b7dfc4;
+  color: #0c5139;
+}
+
+.notif-server-status.warning {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.notif-server-status-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.notif-server-status-info svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.notif-server-status-info strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.notif-server-status-info small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  opacity: 0.9;
+}
+
+.spin {
+  animation: notifSpin 1s linear infinite;
+}
+
+@keyframes notifSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .notif-dispatch-banner {
   background: linear-gradient(135deg, #063d31 0%, #0b5744 100%);
   border: 1px solid #c8a44d;
@@ -3645,6 +3760,22 @@ th {
   margin: 4px 0 0;
   font-size: 12.5px;
   color: #d7e7de;
+  line-height: 1.7;
+}
+
+.notif-dispatch-warning {
+  color: #fde68a !important;
+  font-weight: 700;
+}
+
+.notif-image-data-hint {
+  margin: 2px 0 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #fbf8ed;
+  border: 1px solid #e6dbb8;
+  color: #6b5620;
+  font-size: 11.5px;
   line-height: 1.7;
 }
 

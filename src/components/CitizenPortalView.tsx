@@ -845,6 +845,28 @@ export function CitizenPortalView({
           <div className="citizen-hero-actions no-print">
             <button
               type="button"
+              className={`btn citizen-hero-notif-btn ${unreadNotificationsCount > 0 ? 'has-unread' : ''}`}
+              onClick={() => {
+                setProfileTab('notifications');
+                onMarkNotificationsRead?.();
+                requestAnimationFrame(() => {
+                  workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+              }}
+            >
+              {unreadNotificationsCount > 0 ? <BellRing size={15} /> : <Bell size={15} />}
+              <span>الإشعارات</span>
+              {(unreadNotificationsCount > 0 || notifications.length > 0) && (
+                <span className="citizen-hero-notif-count tabular-nums">
+                  {(unreadNotificationsCount > 0
+                    ? unreadNotificationsCount
+                    : notifications.length
+                  ).toLocaleString('ar-IQ')}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               className="btn citizen-btn-ghost"
               onClick={() => void handleRefresh()}
               disabled={refreshing}
@@ -1348,7 +1370,11 @@ export function CitizenPortalView({
                       onClick={onOpenNotificationGate}
                     >
                       <BellRing size={15} />
-                      <span>ربط هذا الهاتف بالإشعارات</span>
+                      <span>
+                        {citizen.notificationsEnabled
+                          ? 'ربط هذا الهاتف بالإشعارات'
+                          : 'تفعيل الإشعارات الدائمة'}
+                      </span>
                     </button>
                   )}
 
