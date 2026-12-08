@@ -367,7 +367,9 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                 ? 'جارٍ التحقق من جاهزية خادم الإشعارات الفورية ومفاتيح VAPID…'
                 : serverStatus.ok
                   ? 'خادم الدفع الخلفي (Web Push & VAPID) متصل وجاهز للإرسال إلى الهواتف'
-                  : 'تنبيه: تعذر الوصول إلى خدمة الدفع الخلفي (/api/push-dispatch)'}
+                  : serverStatus.error === 'PUSH_ENDPOINT_UNREACHABLE'
+                    ? 'تنبيه: تعذر الوصول إلى خدمة الدفع الخلفي (/api/push-dispatch)'
+                    : 'تنبيه: تعذر إكمال تهيئة خدمة الدفع الخلفي (/api/push-dispatch)'}
             </strong>
             {!serverStatus.checking && !serverStatus.ok && (
               <small>

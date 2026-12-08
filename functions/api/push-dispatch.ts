@@ -52,6 +52,7 @@ const ALLOWED_PUBLIC_SETTING_FIELDS = new Set([
   'servicesHeading',
   'servicesDescription',
   'servicesHomeCount',
+  'statsConfig',
   'logoUrl',
   'chantEnabled',
   'chantButtonLabel',
@@ -217,7 +218,7 @@ async function firestoreCommitSetDoc(
             name: docName,
             fields,
           },
-          fieldTransforms: [
+          updateTransforms: [
             {
               fieldPath: 'updatedAt',
               setToServerValue: 'REQUEST_TIME',
@@ -247,7 +248,9 @@ async function syncVapidPublicKeyToPublicSettings(
   if (!projectId || !vapidPublicKey) return;
 
   const publicUrl = firestoreDocUrl(projectId, databaseId, 'portal_settings/public');
-  const existingRes = await fetch(publicUrl).catch(() => null);
+  const existingRes = await fetch(publicUrl, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  }).catch(() => null);
 
   if (existingRes && existingRes.ok) {
     const existingDoc = (await existingRes.json().catch(() => null)) as {
