@@ -523,7 +523,7 @@ service cloud.firestore {
     // Requests: Public/citizen create with strict validation; reads strictly restricted to owner or admin.
     match /requests/{requestId} {
       allow get: if isValidId(requestId)
-        && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
+        && (isAdmin() || (isActiveCitizen() && (resource == null || existing().citizenUid == request.auth.uid)));
       allow list: if isAdmin()
         || (isActiveCitizen() && existing().citizenUid == request.auth.uid);
       allow create: if isValidId(requestId)
@@ -793,7 +793,7 @@ service cloud.firestore {
           isAdmin()
           || (
             isActiveCitizen()
-            && (existing().targetMode == 'all' || existing().targetCitizenUid == request.auth.uid)
+            && (resource == null || existing().targetMode == 'all' || existing().targetCitizenUid == request.auth.uid)
           )
         );
       allow list: if isAdmin()
@@ -828,7 +828,7 @@ service cloud.firestore {
     // Citizen Push Subscriptions: Bound strictly to owning active citizen or admin.
     match /citizen_push_subscriptions/{subId} {
       allow get: if isValidId(subId)
-        && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
+        && (isAdmin() || (isActiveCitizen() && (resource == null || existing().citizenUid == request.auth.uid)));
       allow list: if isAdmin()
         || (isActiveCitizen() && existing().citizenUid == request.auth.uid);
       allow create: if isValidId(subId)
@@ -845,7 +845,8 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().citizenUid == existing().citizenUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['citizenName', 'citizenPhone', 'endpoint', 'p256dh', 'auth', 'userAgent', 'updatedAt']);
       allow delete: if isValidId(subId)
         && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
     }

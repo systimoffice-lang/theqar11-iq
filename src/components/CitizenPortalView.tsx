@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpLeft,
   Bell,
@@ -642,37 +643,70 @@ export function CitizenPortalView({
         </div>
 
         <div className="citizen-auth-tabs" role="tablist" aria-label="خيارات بوابة المواطن">
-          <button
+          <motion.button
             type="button"
             role="tab"
             aria-selected={authMode === 'login'}
             className={`citizen-auth-tab ${authMode === 'login' ? 'active' : ''}`}
             onClick={() => setAuthMode('login')}
+            whileTap={{ scale: 0.97 }}
           >
+            {authMode === 'login' && (
+              <motion.span
+                layoutId="citizen-auth-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+              />
+            )}
             <LogIn size={16} />
             <span>تسجيل الدخول</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
             role="tab"
             aria-selected={authMode === 'register'}
             className={`citizen-auth-tab ${authMode === 'register' ? 'active' : ''}`}
             onClick={() => setAuthMode('register')}
+            whileTap={{ scale: 0.97 }}
           >
+            {authMode === 'register' && (
+              <motion.span
+                layoutId="citizen-auth-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+              />
+            )}
             <UserPlus size={16} />
             <span>طلب تسجيل جديد</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
             role="tab"
             aria-selected={authMode === 'check'}
             className={`citizen-auth-tab ${authMode === 'check' ? 'active' : ''}`}
             onClick={() => setAuthMode('check')}
+            whileTap={{ scale: 0.97 }}
           >
+            {authMode === 'check' && (
+              <motion.span
+                layoutId="citizen-auth-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+              />
+            )}
             <Search size={16} />
             <span>حالة طلب التسجيل</span>
-          </button>
+          </motion.button>
         </div>
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={authMode}
+            initial={{ opacity: 0, y: 10, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.99 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          >
 
         {authMode === 'login' && (
           <div className="lookup-card login-card">
@@ -920,6 +954,8 @@ export function CitizenPortalView({
             )}
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
     );
   }
@@ -1154,35 +1190,51 @@ export function CitizenPortalView({
           role="tablist"
           aria-label="أقسام الملف الشخصي للمواطن"
         >
-          <button
+          <motion.button
             type="button"
             role="tab"
             aria-selected={profileTab === 'services'}
             className={`citizen-workspace-tab ${profileTab === 'services' ? 'active' : ''}`}
             onClick={() => setProfileTab('services')}
+            whileTap={{ scale: 0.97 }}
           >
+            {profileTab === 'services' && (
+              <motion.span
+                layoutId="citizen-workspace-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 440, damping: 33 }}
+              />
+            )}
             <ClipboardList size={17} />
             <span>الخدمات المقدمة</span>
             <span className="citizen-tab-count tabular-nums">
               {requests.length.toLocaleString('ar-IQ')}
             </span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             role="tab"
             aria-selected={profileTab === 'forms'}
             className={`citizen-workspace-tab ${profileTab === 'forms' ? 'active' : ''}`}
             onClick={() => setProfileTab('forms')}
+            whileTap={{ scale: 0.97 }}
           >
+            {profileTab === 'forms' && (
+              <motion.span
+                layoutId="citizen-workspace-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 440, damping: 33 }}
+              />
+            )}
             <FileSpreadsheet size={17} />
             <span>الاستمارات الرسمية</span>
             <span className="citizen-tab-count tabular-nums">
               {formsCount.toLocaleString('ar-IQ')}
             </span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             role="tab"
             aria-selected={profileTab === 'notifications'}
@@ -1191,7 +1243,15 @@ export function CitizenPortalView({
               setProfileTab('notifications');
               onMarkNotificationsRead?.();
             }}
+            whileTap={{ scale: 0.97 }}
           >
+            {profileTab === 'notifications' && (
+              <motion.span
+                layoutId="citizen-workspace-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 440, damping: 33 }}
+              />
+            )}
             <Bell size={17} />
             <span>الإشعارات الرسمية</span>
             {(unreadNotificationsCount > 0 || notifications.length > 0) && (
@@ -1202,20 +1262,36 @@ export function CitizenPortalView({
                 ).toLocaleString('ar-IQ')}
               </span>
             )}
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             role="tab"
             aria-selected={profileTab === 'identity'}
             className={`citizen-workspace-tab ${profileTab === 'identity' ? 'active' : ''}`}
             onClick={() => setProfileTab('identity')}
+            whileTap={{ scale: 0.97 }}
           >
+            {profileTab === 'identity' && (
+              <motion.span
+                layoutId="citizen-workspace-pill"
+                className="tab-sliding-pill"
+                transition={{ type: 'spring', stiffness: 440, damping: 33 }}
+              />
+            )}
             <UserCheck size={17} />
             <span>البيانات الشخصية</span>
-          </button>
+          </motion.button>
         </div>
 
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={profileTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          >
         {/* ==================== TAB 1: SUBMITTED SERVICES ==================== */}
         {profileTab === 'services' && (
           <div className="citizen-tab-panel" role="tabpanel">
@@ -1260,14 +1336,22 @@ export function CitizenPortalView({
                       'مرفوض',
                     ] as ServiceStatusFilter[]
                   ).map((statusOption) => (
-                    <button
+                    <motion.button
                       key={statusOption}
                       type="button"
                       className={`citizen-filter-btn ${statusFilter === statusOption ? 'active' : ''}`}
                       onClick={() => setStatusFilter(statusOption)}
+                      whileTap={{ scale: 0.96 }}
                     >
-                      {statusOption}
-                    </button>
+                      {statusFilter === statusOption && (
+                        <motion.span
+                          layoutId="citizen-status-filter-pill"
+                          className="filter-sliding-pill"
+                          transition={{ type: 'spring', stiffness: 480, damping: 35 }}
+                        />
+                      )}
+                      <span>{statusOption}</span>
+                    </motion.button>
                   ))}
                 </div>
               </div>
@@ -1434,10 +1518,12 @@ export function CitizenPortalView({
         {profileTab === 'forms' && (
           <div className="citizen-tab-panel" role="tabpanel">
             <div className="citizen-forms-switcher no-print">
-              <button
+              <motion.button
                 type="button"
                 className={`citizen-forms-switch-btn ${formsSubTab === 'supporters' ? 'active' : ''}`}
                 onClick={() => setFormsSubTab('supporters')}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.985 }}
               >
                 <Crown size={17} />
                 <div>
@@ -1448,12 +1534,14 @@ export function CitizenPortalView({
                       : 'بانتظار تعبئة البيانات والاعتماد'}
                   </small>
                 </div>
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 className={`citizen-forms-switch-btn ${formsSubTab === 'submitted' ? 'active' : ''}`}
                 onClick={() => setFormsSubTab('submitted')}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.985 }}
               >
                 <FileSpreadsheet size={17} />
                 <div>
@@ -1462,9 +1550,17 @@ export function CitizenPortalView({
                   </strong>
                   <small>استعراض وطباعة كل استمارة خدمة بصيغتها الرسمية</small>
                 </div>
-              </button>
+              </motion.button>
             </div>
 
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={formsSubTab}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              >
             {formsSubTab === 'supporters' ? (
               <RoyalSupportersForm
                 citizen={citizen}
@@ -1546,6 +1642,8 @@ export function CitizenPortalView({
                 </div>
               </div>
             )}
+              </motion.div>
+            </AnimatePresence>
           </div>
         )}
 
@@ -1968,6 +2066,8 @@ export function CitizenPortalView({
             </section>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </main>
   );

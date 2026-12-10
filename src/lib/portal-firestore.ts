@@ -3328,37 +3328,38 @@ export async function upsertCitizenPushSubscription(input: {
   p256dh: string;
   auth: string;
 }): Promise<string> {
-  const subId = await computePushSubscriptionId(input.citizenUid, input.endpoint);
+  const effectiveUid = auth.currentUser?.uid || input.citizenUid;
+  const subId = await computePushSubscriptionId(effectiveUid, input.endpoint);
   const path = `citizen_push_subscriptions/${subId}`;
   const ref = doc(db, 'citizen_push_subscriptions', subId);
   const userAgent =
     typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 280) : '';
 
-  try {
-    const existing = await getDoc(ref);
-    const shared = {
-      id: subId,
-      citizenUid: input.citizenUid,
-      citizenName: input.citizenName.trim().slice(0, 150),
-      citizenPhone: input.citizenPhone.trim().slice(0, 24),
-      endpoint: input.endpoint.trim().slice(0, 1500),
-      p256dh: input.p256dh.trim().slice(0, 300),
-      auth: input.auth.trim().slice(0, 100),
-      userAgent,
-      updatedAt: serverTimestamp(),
-    };
+  const mutableFields = {
+    citizenName: input.citizenName.trim().slice(0, 150),
+    citizenPhone: input.citizenPhone.trim().slice(0, 24),
+    endpoint: input.endpoint.trim().slice(0, 1500),
+    p256dh: input.p256dh.trim().slice(0, 300),
+    auth: input.auth.trim().slice(0, 100),
+    userAgent,
+    updatedAt: serverTimestamp(),
+  };
 
-    if (existing.exists()) {
-      await updateDoc(ref, shared);
-    } else {
-      await setDoc(ref, {
-        ...shared,
-        createdAt: serverTimestamp(),
-      });
-    }
+  try {
+    await setDoc(ref, {
+      id: subId,
+      citizenUid: effectiveUid,
+      ...mutableFields,
+      createdAt: serverTimestamp(),
+    });
     return subId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+  } catch (createError) {
+    try {
+      await updateDoc(ref, mutableFields);
+      return subId;
+    } catch (updateError) {
+      handleFirestoreError(updateError || createError, OperationType.WRITE, path);
+    }
   }
 }
 

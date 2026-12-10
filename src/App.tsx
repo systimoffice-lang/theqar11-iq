@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -628,7 +629,37 @@ export default function App() {
     }
   };
 
+  const mainNavTabs: Array<{
+    id: PageTab;
+    label: string;
+    shortLabel: string;
+    icon: typeof Home;
+    isActive: boolean;
+    badge?: number;
+  }> = [
+    { id: 'home', label: 'الرئيسية', shortLabel: 'الرئيسية', icon: Home, isActive: tab === 'home' },
+    { id: 'services', label: 'الخدمات', shortLabel: 'الخدمات', icon: ClipboardList, isActive: tab === 'services' },
+    { id: 'news', label: 'الأخبار', shortLabel: 'الأخبار', icon: Newspaper, isActive: tab === 'news' },
+    { id: 'inquiry', label: 'الاستعلامات', shortLabel: 'استعلام', icon: Search, isActive: tab === 'inquiry' },
+    {
+      id: citizenProfile ? 'citizen' : 'citizen-login',
+      label: citizenProfile ? 'ملفي الشخصي' : 'دخول المواطنين',
+      shortLabel: citizenProfile ? 'ملفي' : 'حسابي',
+      icon: Users,
+      isActive: tab === 'citizen-login' || tab === 'citizen',
+      badge: citizenProfile && unreadNotificationsCount > 0 ? unreadNotificationsCount : undefined,
+    },
+  ];
+
+  const pageViewKey =
+    tab === 'citizen-login' || tab === 'citizen'
+      ? citizenProfile
+        ? 'citizen-portal'
+        : 'citizen-login'
+      : tab;
+
   return (
+    <MotionConfig reducedMotion="user">
     <div className="app-shell">
       <div className="topline">
         <div className="container topline-inner">
@@ -643,9 +674,10 @@ export default function App() {
 
       <header className="header">
         <div className="container header-inner">
-          <button
+          <motion.button
             type="button"
             className="brand"
+            whileTap={{ scale: 0.98 }}
             onClick={() => setPage('home')}
             aria-label="الرئيسية"
           >
@@ -664,87 +696,172 @@ export default function App() {
               <strong>{settings.title}</strong>
               <small>{settings.subtitle}</small>
             </div>
-          </button>
+          </motion.button>
 
-          <nav className={`nav ${mobileOpen ? 'nav-open' : ''}`}>
-            <button
-              type="button"
-              className={tab === 'home' ? 'active' : ''}
-              onClick={() => setPage('home')}
-            >
-              <Home size={16} />
-              <span>الرئيسية</span>
-            </button>
-            <button
-              type="button"
-              className={tab === 'services' ? 'active' : ''}
-              onClick={() => setPage('services')}
-            >
-              <ClipboardList size={16} />
-              <span>الخدمات</span>
-            </button>
-            <button
-              type="button"
-              className={tab === 'news' ? 'active' : ''}
-              onClick={() => setPage('news')}
-            >
-              <Newspaper size={16} />
-              <span>الأخبار</span>
-            </button>
-            <button
-              type="button"
-              className={tab === 'inquiry' ? 'active' : ''}
-              onClick={() => setPage('inquiry')}
-            >
-              <Search size={16} />
-              <span>الاستعلامات</span>
-            </button>
-            <button
-              type="button"
-              className={
-                tab === 'citizen-login' || tab === 'citizen' ? 'active' : ''
-              }
-              onClick={() => setPage(citizenProfile ? 'citizen' : 'citizen-login')}
-            >
-              <Users size={16} />
-              <span>{citizenProfile ? 'ملفي الشخصي' : 'دخول المواطنين'}</span>
-              {citizenProfile && unreadNotificationsCount > 0 && (
-                <span className="nav-notif-badge tabular-nums">
-                  {unreadNotificationsCount.toLocaleString('ar-IQ')}
-                </span>
-              )}
-            </button>
+          <nav className="nav" aria-label="التنقل الرئيسي">
+            {mainNavTabs.map((item) => {
+              const Icon = item.icon;
+              return (
+                <motion.button
+                  key={item.id}
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  className={item.isActive ? 'active' : ''}
+                  onClick={() => setPage(item.id)}
+                >
+                  {item.isActive && (
+                    <>
+                      <motion.span
+                        layoutId="main-nav-pill"
+                        className="nav-active-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      />
+                      <motion.span
+                        layoutId="main-nav-underline"
+                        className="nav-active-underline"
+                        transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                      />
+                    </>
+                  )}
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span className="nav-notif-badge tabular-nums">
+                      {item.badge.toLocaleString('ar-IQ')}
+                    </span>
+                  )}
+                </motion.button>
+              );
+            })}
             {!pwaInstall.isInstalled && (
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
                 className="nav-install-btn"
                 onClick={() => void handleInstallAppClick()}
               >
                 <Download size={15} />
                 <span>تحميل التطبيق</span>
-              </button>
+              </motion.button>
             )}
             {adminProfile && (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 className={tab === 'admin' ? 'active' : ''}
                 onClick={() => setPage('admin')}
               >
+                {tab === 'admin' && (
+                  <>
+                    <motion.span
+                      layoutId="main-nav-pill"
+                      className="nav-active-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                    <motion.span
+                      layoutId="main-nav-underline"
+                      className="nav-active-underline"
+                      transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                    />
+                  </>
+                )}
                 <ShieldCheck size={16} />
                 <span>لوحة الإدارة</span>
-              </button>
+              </motion.button>
             )}
           </nav>
 
-          <button
+          <motion.button
             type="button"
             className="mobile-toggle"
+            whileTap={{ scale: 0.92 }}
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label="القائمة"
+            aria-expanded={mobileOpen}
           >
-            {mobileOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={mobileOpen ? 'close' : 'menu'}
+                initial={{ opacity: 0, rotate: -45, scale: 0.8 }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                exit={{ opacity: 0, rotate: 45, scale: 0.8 }}
+                transition={{ duration: 0.14 }}
+                style={{ display: 'grid', placeItems: 'center' }}
+              >
+                {mobileOpen ? <X size={20} /> : <Menu size={20} />}
+              </motion.span>
+            </AnimatePresence>
+          </motion.button>
         </div>
+
+        <AnimatePresence>
+          {mobileOpen && (
+            <motion.nav
+              className="mobile-nav-drawer"
+              aria-label="قائمة الجوال"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {mainNavTabs.map((item, idx) => {
+                const Icon = item.icon;
+                return (
+                  <motion.button
+                    key={item.id}
+                    type="button"
+                    className={item.isActive ? 'active' : ''}
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: idx * 0.03, duration: 0.18 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => setPage(item.id)}
+                  >
+                    <Icon size={16} />
+                    <span>{item.label}</span>
+                    {item.badge !== undefined && (
+                      <span className="nav-notif-badge tabular-nums" style={{ marginInlineStart: 'auto' }}>
+                        {item.badge.toLocaleString('ar-IQ')}
+                      </span>
+                    )}
+                  </motion.button>
+                );
+              })}
+              {!pwaInstall.isInstalled && (
+                <motion.button
+                  type="button"
+                  className="nav-install-btn"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => void handleInstallAppClick()}
+                >
+                  <Download size={15} />
+                  <span>تحميل التطبيق للموبايل</span>
+                </motion.button>
+              )}
+              {adminProfile && (
+                <motion.button
+                  type="button"
+                  className={tab === 'admin' ? 'active' : ''}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => setPage('admin')}
+                >
+                  <ShieldCheck size={16} />
+                  <span>لوحة الإدارة</span>
+                </motion.button>
+              )}
+            </motion.nav>
+          )}
+        </AnimatePresence>
+
+        <motion.div
+          key={`route-shimmer-${tab}`}
+          className="nav-route-progress"
+          initial={{ scaleX: 0, opacity: 0.95 }}
+          animate={{ scaleX: 1, opacity: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          aria-hidden="true"
+        />
       </header>
 
       {ticker.length > 0 && (
@@ -770,6 +887,15 @@ export default function App() {
         </div>
       )}
 
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={pageViewKey}
+          className="page-transition-stage"
+          initial={{ opacity: 0, y: 12, scale: 0.995 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -8, scale: 0.996 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        >
       {/* -------------------- HOME PAGE -------------------- */}
       {tab === 'home' && (
         <main>
@@ -904,10 +1030,11 @@ export default function App() {
             <div className="service-grid">
               {services
                 .slice(0, settings.servicesHomeCount || 3)
-                .map((s) => (
+                .map((s, idx) => (
                   <ServiceCard
                     key={s.id}
                     item={s}
+                    index={idx}
                     onClick={() => setActiveService(s)}
                   />
                 ))}
@@ -1000,10 +1127,11 @@ export default function App() {
             <p>اختر نوع الخدمة لفتح الاستمارة المخصصة وتقديم طلبك.</p>
           </div>
           <div className="service-grid service-grid-page">
-            {services.map((s) => (
+            {services.map((s, idx) => (
               <ServiceCard
                 key={s.id}
                 item={s}
+                index={idx}
                 onClick={() => setActiveService(s)}
               />
             ))}
@@ -1078,11 +1206,13 @@ export default function App() {
                 {inquiries.map((inq) => {
                   const isActive = selectedInquiry?.id === inq.id;
                   return (
-                    <button
+                    <motion.button
                       key={inq.id}
                       type="button"
                       role="tab"
                       aria-selected={isActive}
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.98 }}
                       className={`inquiry-option-card ${
                         isActive ? 'inquiry-option-active' : ''
                       }`}
@@ -1100,11 +1230,19 @@ export default function App() {
                             : 'البحث برقم الهاتف حصراً'}
                         </span>
                       </div>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
 
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={selectedInquiry?.id || 'empty-inquiry'}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                >
               {selectedInquiry && selectedInquiry.type !== 'request_code' && (
                 <div className="inquiry-workspace">
                   <div className="lookup-card inquiry-phone-card">
@@ -1255,6 +1393,8 @@ export default function App() {
                   )}
                 </div>
               )}
+                </motion.div>
+              </AnimatePresence>
             </>
           )}
         </main>
@@ -1348,6 +1488,8 @@ export default function App() {
           onNotice={setNotice}
         />
       )}
+        </motion.div>
+      </AnimatePresence>
 
       {/* -------------------- FOOTER -------------------- */}
       <footer className="footer">
@@ -1423,88 +1565,105 @@ export default function App() {
         </div>
       </footer>
 
-      {notice && (
-        <div className="toast" role="status">
-          <CheckCircle2 size={18} />
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={() => setNotice('')}
-            aria-label="إغلاق التنبيه"
+      <AnimatePresence>
+        {notice && (
+          <motion.div
+            key="portal-toast"
+            className="toast"
+            role="status"
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
-            <X size={16} />
-          </button>
-        </div>
-      )}
-
-      {liveNotifPopup && (
-        <aside
-          className="live-notif-popup no-print"
-          role="alert"
-          aria-label="إشعار رسمي فوري جديد"
-        >
-          <div className="live-notif-top">
-            <div className="live-notif-brand">
-              <div className="live-notif-icon">
-                <Bell size={16} />
-              </div>
-              <div>
-                <strong>{liveNotifPopup.categoryLabel || 'إشعار رسمي'}</strong>
-                <small>الآن · حركة الصادقون - مجموعة المركز</small>
-              </div>
-            </div>
+            <CheckCircle2 size={18} />
+            <span>{notice}</span>
             <button
               type="button"
-              className="live-notif-close"
-              onClick={() => setLiveNotifPopup(null)}
-              aria-label="إغلاق الإشعار"
+              onClick={() => setNotice('')}
+              aria-label="إغلاق التنبيه"
             >
-              <X size={15} />
+              <X size={16} />
             </button>
-          </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          <div className="live-notif-content">
-            {liveNotifPopup.imageUrl && (
-              <img
-                src={liveNotifPopup.imageUrl}
-                alt=""
-                className="live-notif-thumb"
-                referrerPolicy="no-referrer"
-              />
-            )}
-            <div>
-              <h4>{liveNotifPopup.title}</h4>
-              {liveNotifPopup.body && <p>{liveNotifPopup.body}</p>}
-            </div>
-          </div>
-
-          <div className="live-notif-actions">
-            {citizenProfile && (
+      <AnimatePresence>
+        {liveNotifPopup && (
+          <motion.aside
+            key={liveNotifPopup.id || 'live-notif'}
+            className="live-notif-popup no-print"
+            role="alert"
+            aria-label="إشعار رسمي فوري جديد"
+            initial={{ opacity: 0, y: -16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.96 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <div className="live-notif-top">
+              <div className="live-notif-brand">
+                <div className="live-notif-icon">
+                  <Bell size={16} />
+                </div>
+                <div>
+                  <strong>{liveNotifPopup.categoryLabel || 'إشعار رسمي'}</strong>
+                  <small>الآن · حركة الصادقون - مجموعة المركز</small>
+                </div>
+              </div>
               <button
                 type="button"
-                className="btn btn-gold"
-                onClick={() => {
-                  requestedCitizenTabRef.current = 'notifications';
-                  setRequestedCitizenTab('notifications');
-                  setTab('citizen');
-                  handleMarkNotificationsRead();
-                  setLiveNotifPopup(null);
-                }}
+                className="live-notif-close"
+                onClick={() => setLiveNotifPopup(null)}
+                aria-label="إغلاق الإشعار"
               >
-                <Bell size={14} />
-                <span>عرض في إشعاراتي</span>
+                <X size={15} />
               </button>
-            )}
-            <button
-              type="button"
-              className="btn citizen-btn-ghost"
-              onClick={() => setLiveNotifPopup(null)}
-            >
-              إغلاق
-            </button>
-          </div>
-        </aside>
-      )}
+            </div>
+
+            <div className="live-notif-content">
+              {liveNotifPopup.imageUrl && (
+                <img
+                  src={liveNotifPopup.imageUrl}
+                  alt=""
+                  className="live-notif-thumb"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              <div>
+                <h4>{liveNotifPopup.title}</h4>
+                {liveNotifPopup.body && <p>{liveNotifPopup.body}</p>}
+              </div>
+            </div>
+
+            <div className="live-notif-actions">
+              {citizenProfile && (
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  onClick={() => {
+                    requestedCitizenTabRef.current = 'notifications';
+                    setRequestedCitizenTab('notifications');
+                    setTab('citizen');
+                    handleMarkNotificationsRead();
+                    setLiveNotifPopup(null);
+                  }}
+                >
+                  <Bell size={14} />
+                  <span>عرض في إشعاراتي</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn citizen-btn-ghost"
+                onClick={() => setLiveNotifPopup(null)}
+              >
+                إغلاق
+              </button>
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
 
       <DynamicServiceModal
         service={activeService}
@@ -1520,38 +1679,49 @@ export default function App() {
         onNotice={setNotice}
       />
 
-      {selectedNews && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setSelectedNews(null)}
-        >
-          <div
-            className="modal news-modal"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {selectedNews && (
+          <motion.div
+            key="news-modal-backdrop"
+            className="modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setSelectedNews(null)}
           >
-            <button
-              type="button"
-              className="modal-close"
-              onClick={() => setSelectedNews(null)}
-              aria-label="إغلاق"
+            <motion.div
+              className="modal news-modal"
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <X size={18} />
-            </button>
-            <img
-              className="news-modal-img"
-              src={resolveNewsImage(selectedNews.image, 0)}
-              alt={selectedNews.title}
-              referrerPolicy="no-referrer"
-            />
-            <span className="kicker">خبر وإعلان</span>
-            <h2>{selectedNews.title}</h2>
-            <small className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <CalendarDays size={14} /> {selectedNews.date}
-            </small>
-            <p>{selectedNews.body}</p>
-          </div>
-        </div>
-      )}
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setSelectedNews(null)}
+                aria-label="إغلاق"
+              >
+                <X size={18} />
+              </button>
+              <img
+                className="news-modal-img"
+                src={resolveNewsImage(selectedNews.image, 0)}
+                alt={selectedNews.title}
+                referrerPolicy="no-referrer"
+              />
+              <span className="kicker">خبر وإعلان</span>
+              <h2>{selectedNews.title}</h2>
+              <small className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <CalendarDays size={14} /> {selectedNews.date}
+              </small>
+              <p>{selectedNews.body}</p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {!pwaInstall.isInstalled && !installBannerDismissed && !chantPlayerOpen && (
         <aside className="pwa-mobile-banner no-print" aria-label="تثبيت تطبيق البوابة على الهاتف">
@@ -1746,7 +1916,40 @@ export default function App() {
           </div>
         </aside>
       )}
+      {/* Mobile Bottom Quick-Navigation Bar */}
+      <nav className="mobile-bottom-nav no-print" aria-label="شريط التنقل السريع للجوال">
+        {mainNavTabs.map((item) => {
+          const Icon = item.icon;
+          return (
+            <motion.button
+              key={`bottom-${item.id}`}
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              className={`mobile-bottom-item ${item.isActive ? 'active' : ''}`}
+              onClick={() => setPage(item.id)}
+            >
+              {item.isActive && (
+                <motion.span
+                  layoutId="mobile-bottom-indicator"
+                  className="mobile-bottom-indicator"
+                  transition={{ type: 'spring', stiffness: 480, damping: 35 }}
+                />
+              )}
+              <span className="mobile-bottom-icon-wrap">
+                <Icon size={18} />
+                {item.badge !== undefined && (
+                  <span className="mobile-bottom-badge tabular-nums">
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
+              </span>
+              <span>{item.shortLabel}</span>
+            </motion.button>
+          );
+        })}
+      </nav>
     </div>
+    </MotionConfig>
   );
 }
 
@@ -1760,13 +1963,28 @@ function formatAudioTime(seconds: number): string {
 
 function ServiceCard({
   item,
+  index = 0,
   onClick,
 }: {
   item: PortalService;
+  index?: number;
   onClick: () => void;
 }) {
   return (
-    <button type="button" className="service-card" onClick={onClick}>
+    <motion.button
+      type="button"
+      className="service-card"
+      onClick={onClick}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.24,
+        delay: Math.min(index, 6) * 0.04,
+        ease: [0.16, 1, 0.3, 1],
+      }}
+      whileHover={{ y: -4 }}
+      whileTap={{ scale: 0.985 }}
+    >
       <div className="service-icon">
         <ServiceIcon name={item.iconName} size={25} />
       </div>
@@ -1775,7 +1993,7 @@ function ServiceCard({
       <span className="service-link">
         ابدأ الآن <ArrowUpLeft size={16} />
       </span>
-    </button>
+    </motion.button>
   );
 }
 
@@ -1790,7 +2008,20 @@ function NewsCard({
 }) {
   const imageSrc = resolveNewsImage(item.image, index);
   return (
-    <button type="button" className="news-card" onClick={onClick}>
+    <motion.button
+      type="button"
+      className="news-card"
+      onClick={onClick}
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.24,
+        delay: Math.min(index, 6) * 0.045,
+        ease: [0.16, 1, 0.3, 1],
+      }}
+      whileHover={{ y: -4 }}
+      whileTap={{ scale: 0.985 }}
+    >
       <div className="news-thumb">
         <img src={imageSrc} alt={item.title} referrerPolicy="no-referrer" />
         <div className="news-thumb-scrim" />
@@ -1806,6 +2037,6 @@ function NewsCard({
           اقرأ التفاصيل <ArrowLeft size={14} />
         </b>
       </div>
-    </button>
+    </motion.button>
   );
 }

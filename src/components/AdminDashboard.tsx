@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   Archive,
@@ -3090,12 +3091,20 @@ export function AdminDashboard({
             </div>
           </div>
           {navItems.map(([id, label, Icon]) => (
-            <button
+            <motion.button
               key={id}
               type="button"
               className={tab === id ? 'selected' : ''}
               onClick={() => setTab(id)}
+              whileTap={{ scale: 0.975 }}
             >
+              {tab === id && (
+                <motion.span
+                  layoutId="admin-side-active-pill"
+                  className="admin-side-pill"
+                  transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                />
+              )}
               <Icon size={17} />
               <span>{label}</span>
               {id === 'citizens' && pendingRegistrationsCount > 0 && (
@@ -3108,12 +3117,16 @@ export function AdminDashboard({
                   {archiveCounts.active}
                 </em>
               )}
-            </button>
+            </motion.button>
           ))}
-          <button type="button" onClick={() => void handleLogout()}>
+          <motion.button
+            type="button"
+            onClick={() => void handleLogout()}
+            whileTap={{ scale: 0.975 }}
+          >
             <LogOut size={17} />
             <span>تسجيل الخروج</span>
-          </button>
+          </motion.button>
         </aside>
 
         <div className="admin-content">
@@ -3125,6 +3138,14 @@ export function AdminDashboard({
               </span>
             </div>
           )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            >
           {/* -------------------- STATS TAB -------------------- */}
           {tab === 'stats' && (() => {
             const cfg = settings?.statsConfig || DEFAULT_STATS_CONFIG;
@@ -3617,36 +3638,60 @@ export function AdminDashboard({
               </div>
 
               <div className="settings-subtabs" role="tablist" aria-label="تبويبات أرشفة الطلبات">
-                <button
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={reqArchiveView === 'all'}
                   className={`settings-subtab-btn ${reqArchiveView === 'all' ? 'active' : ''}`}
                   onClick={() => setReqArchiveView('all')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {reqArchiveView === 'all' && (
+                    <motion.span
+                      layoutId="admin-req-archive-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <ClipboardList size={15} />
                   <span>كل الطلبات ({archiveCounts.all.toLocaleString('ar-IQ')})</span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={reqArchiveView === 'active'}
                   className={`settings-subtab-btn ${reqArchiveView === 'active' ? 'active' : ''}`}
                   onClick={() => setReqArchiveView('active')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {reqArchiveView === 'active' && (
+                    <motion.span
+                      layoutId="admin-req-archive-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <Clock3 size={15} />
                   <span>الطلبات النشطة قيد المعالجة ({archiveCounts.active.toLocaleString('ar-IQ')})</span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={reqArchiveView === 'archived'}
                   className={`settings-subtab-btn ${reqArchiveView === 'archived' ? 'active' : ''}`}
                   onClick={() => setReqArchiveView('archived')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {reqArchiveView === 'archived' && (
+                    <motion.span
+                      layoutId="admin-req-archive-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <Archive size={15} />
                   <span>الأرشيف المنجز ({archiveCounts.archived.toLocaleString('ar-IQ')})</span>
-                </button>
+                </motion.button>
               </div>
 
               <div className="filter-bar">
@@ -3793,7 +3838,7 @@ export function AdminDashboard({
               </div>
 
               <div className="settings-subtabs" role="tablist" aria-label="تبويبات المواطنين">
-                <button
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={citizensSubTab === 'accounts'}
@@ -3801,13 +3846,21 @@ export function AdminDashboard({
                     citizensSubTab === 'accounts' ? 'active' : ''
                   }`}
                   onClick={() => setCitizensSubTab('accounts')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {citizensSubTab === 'accounts' && (
+                    <motion.span
+                      layoutId="admin-citizens-subtab-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <Users size={16} />
                   <span>
                     حسابات المواطنين ({scopedCitizens.length.toLocaleString('ar-IQ')})
                   </span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={citizensSubTab === 'registrations'}
@@ -3815,7 +3868,15 @@ export function AdminDashboard({
                     citizensSubTab === 'registrations' ? 'active' : ''
                   }`}
                   onClick={() => setCitizensSubTab('registrations')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {citizensSubTab === 'registrations' && (
+                    <motion.span
+                      layoutId="admin-citizens-subtab-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <UserPlus size={16} />
                   <span>
                     طلبات التسجيل الجديدة (
@@ -3824,7 +3885,7 @@ export function AdminDashboard({
                       : citizenRegistrations.length.toLocaleString('ar-IQ')}
                     )
                   </span>
-                </button>
+                </motion.button>
               </div>
 
               {createdCitizenReceipt && (
@@ -3864,6 +3925,14 @@ export function AdminDashboard({
                 </div>
               )}
 
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={citizensSubTab}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                >
               {citizensSubTab === 'accounts' && pendingRegistrationsCount > 0 && (
                 <div className="pending-reg-banner">
                   <div>
@@ -4365,6 +4434,8 @@ export function AdminDashboard({
                   )}
                 </>
               )}
+                </motion.div>
+              </AnimatePresence>
             </>
           )}
 
@@ -5394,7 +5465,7 @@ export function AdminDashboard({
                 role="tablist"
                 aria-label="تبويبات إعدادات البوابة والمدير"
               >
-                <button
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={settingsSubTab === 'general'}
@@ -5402,11 +5473,19 @@ export function AdminDashboard({
                     settingsSubTab === 'general' ? 'active' : ''
                   }`}
                   onClick={() => setSettingsSubTab('general')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {settingsSubTab === 'general' && (
+                    <motion.span
+                      layoutId="admin-settings-subtab-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <Settings size={16} />
                   <span>الهوية وإعدادات البوابة</span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={settingsSubTab === 'logo'}
@@ -5414,11 +5493,19 @@ export function AdminDashboard({
                     settingsSubTab === 'logo' ? 'active' : ''
                   }`}
                   onClick={() => setSettingsSubTab('logo')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {settingsSubTab === 'logo' && (
+                    <motion.span
+                      layoutId="admin-settings-subtab-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <ImageIcon size={16} />
                   <span>صورة الموقع (اللوغو)</span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={settingsSubTab === 'chant'}
@@ -5426,11 +5513,19 @@ export function AdminDashboard({
                     settingsSubTab === 'chant' ? 'active' : ''
                   }`}
                   onClick={() => setSettingsSubTab('chant')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {settingsSubTab === 'chant' && (
+                    <motion.span
+                      layoutId="admin-settings-subtab-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <Volume2 size={16} />
                   <span>عرض الشعار والصوت</span>
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
                   role="tab"
                   aria-selected={settingsSubTab === 'admin-account'}
@@ -5438,12 +5533,28 @@ export function AdminDashboard({
                     settingsSubTab === 'admin-account' ? 'active' : ''
                   }`}
                   onClick={() => setSettingsSubTab('admin-account')}
+                  whileTap={{ scale: 0.97 }}
                 >
+                  {settingsSubTab === 'admin-account' && (
+                    <motion.span
+                      layoutId="admin-settings-subtab-pill"
+                      className="tab-sliding-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    />
+                  )}
                   <UserCog size={16} />
                   <span>تعديل اسم ورمز المدير</span>
-                </button>
+                </motion.button>
               </div>
 
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={settingsSubTab}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                >
               {settingsSubTab === 'general' && settings && (
                 <form className="editor-card" onSubmit={handleSaveSettings}>
                   <h3>إعدادات الهوية والربط</h3>
@@ -6642,6 +6753,8 @@ export function AdminDashboard({
                   </div>
                 </>
               )}
+                </motion.div>
+              </AnimatePresence>
             </>
           )}
 
@@ -6776,6 +6889,8 @@ export function AdminDashboard({
               onNotice={onNotice}
             />
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
 
