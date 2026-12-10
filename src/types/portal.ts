@@ -32,14 +32,87 @@ export interface PortalService {
   updatedAt?: string;
 }
 
+export type AdminRole = 'super_admin' | 'admin' | 'sub_admin';
+
+export type AdminPermission =
+  | 'stats'
+  | 'requests'
+  | 'citizens'
+  | 'notifications'
+  | 'services'
+  | 'inquiries'
+  | 'news'
+  | 'sections'
+  | 'settings'
+  | 'audit_logs';
+
+export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
+  'stats',
+  'requests',
+  'citizens',
+  'notifications',
+  'services',
+  'inquiries',
+  'news',
+  'sections',
+  'settings',
+  'audit_logs',
+];
+
 export interface AdminProfile {
   uid: string;
   email: string;
   fullName: string;
-  role: 'super_admin' | 'admin';
+  role: AdminRole;
+  roleLabel?: string;
+  permissions?: AdminPermission[];
+  assignedAreas?: string[];
   active: boolean;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export type AuditActionType =
+  | 'request_status'
+  | 'request_notes'
+  | 'citizen_create'
+  | 'citizen_edit'
+  | 'citizen_delete'
+  | 'citizen_reset_code'
+  | 'registration_approve'
+  | 'registration_reject'
+  | 'registration_delete'
+  | 'notification_send'
+  | 'notification_delete'
+  | 'service_save'
+  | 'service_delete'
+  | 'news_save'
+  | 'news_delete'
+  | 'section_save'
+  | 'section_delete'
+  | 'inquiry_save'
+  | 'inquiry_delete'
+  | 'inquiry_record_save'
+  | 'inquiry_record_delete'
+  | 'stat_widget_save'
+  | 'stat_widget_delete'
+  | 'admin_create'
+  | 'admin_update'
+  | 'settings_update';
+
+export interface AdminAuditLog {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  actorRole: AdminRole;
+  actionType: AuditActionType;
+  targetCollection: string;
+  targetId: string;
+  targetLabel: string;
+  details: string;
+  areaTag?: string;
+  createdAt: string;
 }
 
 export type VoterCardStatus = 'محدثة' | 'غير محدثة' | 'لا توجد';
@@ -77,6 +150,7 @@ export interface CitizenProfile {
   supportersForm?: SupportersFormSubmission;
   notificationsEnabled?: boolean;
   notificationsOptInAt?: string;
+  photoUrl?: string;
   createdAt?: string;
   updatedAt?: string;
 }

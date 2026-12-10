@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Activity,
+  Archive,
   ArrowDown,
   ArrowUp,
   BarChart3,
   Bell,
+  BellRing,
   Building2,
   CheckCircle2,
   ClipboardList,
@@ -17,12 +20,14 @@ import {
   EyeOff,
   FileSpreadsheet,
   FileText,
+  FolderCheck,
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   Link2,
   LogIn,
   LogOut,
+  MapPin,
   Mic,
   Music,
   Newspaper,
@@ -32,6 +37,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -49,6 +55,10 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
+  ADMIN_PERMISSION_META,
+  AREA_SCOPE_SUGGESTIONS,
+  SUB_ADMIN_ROLE_PRESETS,
+  adminHasPermission,
   adminSignInWithEmail,
   adminSignInWithGoogle,
   approveCitizenRegistrationAdmin,
@@ -65,18 +75,21 @@ import {
   deleteStatWidgetAdmin,
   ensureServerVapidPublicKeyAdmin,
   getCurrentAdminHasPasswordProvider,
+  isSuperAdminProfile,
   linkAllUnlinkedRequestsAdmin,
   listAdminsAdmin,
   listAllInquiriesAdmin,
   listAllNewsAdmin,
   listAllSectionsAdmin,
   listAllServicesAdmin,
+  listAuditLogsAdmin,
   listCitizenRegistrationsAdmin,
   listCitizensAdmin,
   listInquiryRecordsAdmin,
   listRequestsAdmin,
   listStatWidgetsAdmin,
   loadIntegrationSettingsAdmin,
+  recordAdminAuditLog,
   resetCitizenPasswordAdmin,
   sanitizeId,
   saveChantAudioFileAdmin,
@@ -91,6 +104,7 @@ import {
   sendAdminPasswordReset,
   signOutPortal,
   toggleAdminStatusOwner,
+  updateAdminAccessOwner,
   updateCitizenAdmin,
   updateCitizenRegistrationStatusAdmin,
   updateOwnAdminCredentials,
@@ -123,8 +137,13 @@ import {
   PINNED_NEW_INCLUSION_SHEET_KEY,
 } from '../data/pinnedNewInclusionSheet';
 import {
+  ALL_ADMIN_PERMISSIONS,
   REQUEST_STATUSES,
+  type AdminAuditLog,
+  type AdminPermission,
   type AdminProfile,
+  type AdminRole,
+  type AuditActionType,
   type CitizenProfile,
   type CitizenRegistrationRequest,
   type CitizenRegistrationStatus,
@@ -159,9 +178,73 @@ type AdminTab =
   | 'inquiries'
   | 'news'
   | 'sections'
+  | 'audit_logs'
   | 'settings';
 
 type SettingsSubTab = 'general' | 'logo' | 'chant' | 'admin-account';
+
+const AUDIT_ACTION_LABELS: Record<AuditActionType, { label: string; group: string }> = {
+  request_status: { label: 'تغيير حالة طلب', group: 'requests' },
+  request_notes: { label: 'تحديث ملاحظات طلب', group: 'requests' },
+  citizen_create: { label: 'إنشاء حساب مواطن', group: 'citizens' },
+  citizen_edit: { label: 'تعديل بيانات مواطن', group: 'citizens' },
+  citizen_delete: { label: 'حذف ملف مواطن', group: 'citizens' },
+  citizen_reset_code: { label: 'تعيين رمز دخول مواطن', group: 'citizens' },
+  registration_approve: { label: 'اعتماد طلب تسجيل جديد', group: 'citizens' },
+  registration_reject: { label: 'رفض طلب تسجيل', group: 'citizens' },
+  registration_delete: { label: 'حذف طلب تسجيل', group: 'citizens' },
+  notification_send: { label: 'إرسال إشعار رسمي', group: 'notifications' },
+  notification_delete: { label: 'حذف إشعار من السجل', group: 'notifications' },
+  service_save: { label: 'حفظ / تعديل خدمة', group: 'content' },
+  service_delete: { label: 'حذف خدمة', group: 'content' },
+  news_save: { label: 'نشر / تعديل خبر', group: 'content' },
+  news_delete: { label: 'حذف خبر', group: 'content' },
+  section_save: { label: 'حفظ / تعديل قسم تعريفي', group: 'content' },
+  section_delete: { label: 'حذف قسم تعريفي', group: 'content' },
+  inquiry_save: { label: 'حفظ إعدادات استعلام', group: 'content' },
+  inquiry_delete: { label: 'حذف استعلام', group: 'content' },
+  inquiry_record_save: { label: 'إضافة سجل استعلام', group: 'content' },
+  inquiry_record_delete: { label: 'حذف سجل استعلام', group: 'content' },
+  stat_widget_save: { label: 'حفظ مربع إحصائي', group: 'settings' },
+  stat_widget_delete: { label: 'حذف مربع إحصائي', group: 'settings' },
+  admin_create: { label: 'إضافة مشرف / مدير', group: 'settings' },
+  admin_update: { label: 'تعديل صلاحيات مشرف', group: 'settings' },
+  settings_update: { label: 'تحديث إعدادات البوابة', group: 'settings' },
+};
+
+function normalizeAreaText(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(قضاء|ناحية|محافظة|منطقة|حي)\s+/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function matchesAdminAreaScope(
+  sources: Array<string | undefined | null>,
+  assignedAreas?: string[],
+): boolean {
+  if (!assignedAreas || assignedAreas.length === 0) return true;
+  const hay = sources
+    .map((s) => String(s || '').trim().toLowerCase())
+    .filter(Boolean)
+    .join(' · ');
+  if (!hay) return false;
+  return assignedAreas.some((area) => {
+    const rawArea = area.trim().toLowerCase();
+    const normArea = normalizeAreaText(area);
+    return (
+      (rawArea.length >= 2 && hay.includes(rawArea)) ||
+      (normArea.length >= 2 && hay.includes(normArea))
+    );
+  });
+}
+
+function formatAdminRoleBadge(a: Pick<AdminProfile, 'role' | 'roleLabel'>): string {
+  if (a.role === 'super_admin') return 'مشرف عام';
+  if (a.roleLabel && a.roleLabel.trim()) return a.roleLabel.trim();
+  return a.role === 'sub_admin' ? 'مشرف فرعي' : 'مدير';
+}
 
 interface Props {
   admin: AdminProfile | null;
@@ -235,14 +318,23 @@ export function AdminDashboard({
     null,
   );
 
-  // Requests filter & detail modal
+  // Requests filter, smart archiving & detail modal
   const [reqSearch, setReqSearch] = useState('');
+  const [reqArchiveView, setReqArchiveView] = useState<'all' | 'active' | 'archived'>('all');
   const [reqStatusFilter, setReqStatusFilter] = useState('ALL');
   const [reqServiceFilter, setReqServiceFilter] = useState('ALL');
   const [activeRequest, setActiveRequest] = useState<PortalRequest | null>(null);
   const [activeRequestNotes, setActiveRequestNotes] = useState('');
+  const [notifyOnSave, setNotifyOnSave] = useState(true);
   const [savingReqNotes, setSavingReqNotes] = useState(false);
   const [linkingReqs, setLinkingReqs] = useState(false);
+
+  // Audit logs state
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [loadingAuditLogs, setLoadingAuditLogs] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditActorFilter, setAuditActorFilter] = useState('ALL');
+  const [auditGroupFilter, setAuditGroupFilter] = useState('ALL');
 
   // Citizens creation, edit, delete, registration requests & password reset
   const [citizenRegistrations, setCitizenRegistrations] = useState<
@@ -397,7 +489,7 @@ export function AdminDashboard({
   const [ownAdminCodeReceipt, setOwnAdminCodeReceipt] = useState<{
     fullName: string;
     email: string;
-    role: 'admin' | 'super_admin';
+    role: AdminRole;
     passcode: string;
   } | null>(null);
   const [showOwnReceiptPass, setShowOwnReceiptPass] = useState(true);
@@ -432,12 +524,36 @@ export function AdminDashboard({
       }
     };
   }, [pendingChantAudio]);
-  const [newAdmin, setNewAdmin] = useState({
+  const [newAdmin, setNewAdmin] = useState<{
+    fullName: string;
+    email: string;
+    password: string;
+    role: AdminRole;
+    roleLabel: string;
+    permissions: AdminPermission[];
+    assignedAreas: string[];
+    customAreaInput: string;
+  }>({
     fullName: '',
     email: '',
     password: '',
-    role: 'admin' as 'admin' | 'super_admin',
+    role: 'sub_admin',
+    roleLabel: 'مشرف خدمات وطلبات',
+    permissions: ['stats', 'requests', 'services', 'inquiries'],
+    assignedAreas: [],
+    customAreaInput: '',
   });
+  const [editingAdminAccess, setEditingAdminAccess] = useState<{
+    target: AdminProfile;
+    fullName: string;
+    role: AdminRole;
+    roleLabel: string;
+    permissions: AdminPermission[];
+    assignedAreas: string[];
+    customAreaInput: string;
+    active: boolean;
+  } | null>(null);
+  const [savingAdminAccess, setSavingAdminAccess] = useState(false);
   const [showNewAdminPass, setShowNewAdminPass] = useState(true);
   const [creatingAdmin, setCreatingAdmin] = useState(false);
   const [adminFormError, setAdminFormError] = useState('');
@@ -445,7 +561,8 @@ export function AdminDashboard({
   const [createdAdminReceipt, setCreatedAdminReceipt] = useState<{
     fullName: string;
     email: string;
-    role: 'admin' | 'super_admin';
+    role: AdminRole;
+    roleLabel?: string;
     passcode: string;
   } | null>(null);
   const [showCreatedAdminReceiptPass, setShowCreatedAdminReceiptPass] =
@@ -514,11 +631,51 @@ export function AdminDashboard({
     );
   };
 
+  const refreshAuditLogs = async () => {
+    if (!admin || (!isSuperAdminProfile(admin) && !adminHasPermission(admin, 'audit_logs'))) {
+      return;
+    }
+    setLoadingAuditLogs(true);
+    try {
+      const logs = await listAuditLogsAdmin(250);
+      setAuditLogs(logs);
+    } catch {
+      // Ignore silent failure
+    } finally {
+      setLoadingAuditLogs(false);
+    }
+  };
+
+  const logAdminAction = async (
+    actionType: AuditActionType,
+    targetCollection: string,
+    targetId: string,
+    targetLabel: string,
+    details: string,
+    areaTag?: string,
+  ) => {
+    if (!admin) return;
+    const saved = await recordAdminAuditLog({
+      actor: admin,
+      actionType,
+      targetCollection,
+      targetId,
+      targetLabel,
+      details,
+      areaTag,
+    });
+    if (saved) {
+      setAuditLogs((prev) => [saved, ...prev]);
+    }
+  };
+
   const loadAllAdminData = async () => {
     if (!admin) return;
     setLoadingAll(true);
     try {
-      const [reqs, cits, regs, svcs, inqs, nws, secs, admns, stgs, wdgs] =
+      const canReadAudit =
+        isSuperAdminProfile(admin) || adminHasPermission(admin, 'audit_logs');
+      const [reqs, cits, regs, svcs, inqs, nws, secs, admns, stgs, wdgs, logs] =
         await Promise.all([
           listRequestsAdmin(),
           listCitizensAdmin(),
@@ -530,6 +687,7 @@ export function AdminDashboard({
           listAdminsAdmin(),
           loadIntegrationSettingsAdmin(),
           listStatWidgetsAdmin(),
+          canReadAudit ? listAuditLogsAdmin(250).catch(() => []) : Promise.resolve([]),
         ]);
       setRequests(reqs);
       setCitizens(cits);
@@ -541,6 +699,7 @@ export function AdminDashboard({
       setAdminsList(admns);
       setSettings(stgs);
       setStatWidgets(wdgs);
+      setAuditLogs(logs);
       void refreshStatWidgetCounts(wdgs);
       void ensureServerVapidPublicKeyAdmin();
     } catch (error) {
@@ -556,6 +715,26 @@ export function AdminDashboard({
   useEffect(() => {
     if (admin) {
       setOwnAdminName(admin.fullName);
+      if (!adminHasPermission(admin, tab as AdminPermission)) {
+        const orderedTabs: AdminTab[] = [
+          'stats',
+          'requests',
+          'citizens',
+          'notifications',
+          'services',
+          'inquiries',
+          'news',
+          'sections',
+          'audit_logs',
+          'settings',
+        ];
+        const firstAllowed = orderedTabs.find((t) =>
+          adminHasPermission(admin, t as AdminPermission),
+        );
+        if (firstAllowed) {
+          setTab(firstAllowed);
+        }
+      }
       void loadAllAdminData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -676,25 +855,78 @@ export function AdminDashboard({
     onAdminSignedOut();
   };
 
-  // Statistics computed from real Firestore data
+  const assignedAreas = useMemo(
+    () => (admin?.assignedAreas && admin.assignedAreas.length > 0 ? admin.assignedAreas : []),
+    [admin?.assignedAreas],
+  );
+
+  const citizenLookupByUid = useMemo(() => {
+    const map = new Map<string, CitizenProfile>();
+    citizens.forEach((c) => map.set(c.uid, c));
+    return map;
+  }, [citizens]);
+
+  const scopedCitizens = useMemo(() => {
+    if (assignedAreas.length === 0) return citizens;
+    return citizens.filter((c) =>
+      matchesAdminAreaScope(
+        [
+          c.address,
+          c.notes,
+          c.supportersForm?.governorate,
+          c.supportersForm?.district,
+          c.supportersForm?.address,
+          c.supportersForm?.nearestPoint,
+        ],
+        assignedAreas,
+      ),
+    );
+  }, [citizens, assignedAreas]);
+
+  const scopedRequests = useMemo(() => {
+    if (assignedAreas.length === 0) return requests;
+    return requests.filter((r) => {
+      const matchedCit = r.citizenUid ? citizenLookupByUid.get(r.citizenUid) : undefined;
+      return matchesAdminAreaScope(
+        [
+          ...Object.values(r.fields || {}),
+          r.adminNotes,
+          matchedCit?.address,
+          matchedCit?.supportersForm?.governorate,
+          matchedCit?.supportersForm?.district,
+          matchedCit?.supportersForm?.address,
+        ],
+        assignedAreas,
+      );
+    });
+  }, [requests, assignedAreas, citizenLookupByUid]);
+
+  const scopedRegistrations = useMemo(() => {
+    if (assignedAreas.length === 0) return citizenRegistrations;
+    return citizenRegistrations.filter((r) =>
+      matchesAdminAreaScope([r.address, r.notes], assignedAreas),
+    );
+  }, [citizenRegistrations, assignedAreas]);
+
+  // Statistics computed from real Firestore data (respecting area scope if assigned)
   const stats = useMemo(() => {
-    const totalRequests = requests.length;
-    const pending = requests.filter(
+    const totalRequests = scopedRequests.length;
+    const pending = scopedRequests.filter(
       (r) => r.status === 'قيد المراجعة' || r.status === 'قيد التدقيق',
     ).length;
-    const approved = requests.filter(
+    const approved = scopedRequests.filter(
       (r) => r.status === 'مقبول' || r.status === 'مكتمل',
     ).length;
-    const rejected = requests.filter((r) => r.status === 'مرفوض').length;
-    const activeCitizens = citizens.filter((c) => c.status === 'فعال').length;
-    const suspendedCitizens = citizens.filter((c) => c.status === 'موقوف').length;
-    const supportersForms = citizens.filter((c) => Boolean(c.supportersForm)).length;
+    const rejected = scopedRequests.filter((r) => r.status === 'مرفوض').length;
+    const activeCitizens = scopedCitizens.filter((c) => c.status === 'فعال').length;
+    const suspendedCitizens = scopedCitizens.filter((c) => c.status === 'موقوف').length;
+    const supportersForms = scopedCitizens.filter((c) => Boolean(c.supportersForm)).length;
     const activeServices = services.filter((s) => s.active).length;
 
     const byService = services.map((svc) => ({
       id: svc.id,
       title: svc.title,
-      count: requests.filter((r) => r.serviceId === svc.id).length,
+      count: scopedRequests.filter((r) => r.serviceId === svc.id).length,
     }));
 
     return {
@@ -710,11 +942,41 @@ export function AdminDashboard({
       totalSections: sections.length,
       byService,
     };
-  }, [requests, citizens, services, news, sections]);
+  }, [scopedRequests, scopedCitizens, services, news, sections]);
+
+  const archiveCounts = useMemo(() => {
+    let activeCount = 0;
+    let archivedCount = 0;
+    scopedRequests.forEach((r) => {
+      if (r.status === 'قيد المراجعة' || r.status === 'قيد التدقيق') {
+        activeCount += 1;
+      } else {
+        archivedCount += 1;
+      }
+    });
+    return {
+      all: scopedRequests.length,
+      active: activeCount,
+      archived: archivedCount,
+    };
+  }, [scopedRequests]);
 
   const filteredRequests = useMemo(() => {
     const q = reqSearch.trim().toLowerCase();
-    return requests.filter((r) => {
+    return scopedRequests.filter((r) => {
+      if (
+        reqArchiveView === 'active' &&
+        r.status !== 'قيد المراجعة' &&
+        r.status !== 'قيد التدقيق'
+      ) {
+        return false;
+      }
+      if (
+        reqArchiveView === 'archived' &&
+        (r.status === 'قيد المراجعة' || r.status === 'قيد التدقيق')
+      ) {
+        return false;
+      }
       if (reqStatusFilter !== 'ALL' && r.status !== reqStatusFilter) return false;
       if (reqServiceFilter !== 'ALL' && r.serviceId !== reqServiceFilter)
         return false;
@@ -726,27 +988,27 @@ export function AdminDashboard({
         r.serviceTitle.toLowerCase().includes(q)
       );
     });
-  }, [requests, reqSearch, reqStatusFilter, reqServiceFilter]);
+  }, [scopedRequests, reqSearch, reqArchiveView, reqStatusFilter, reqServiceFilter]);
 
   const filteredCitizens = useMemo(() => {
     const q = citizenSearch.trim().toLowerCase();
-    if (!q) return citizens;
-    return citizens.filter(
+    if (!q) return scopedCitizens;
+    return scopedCitizens.filter(
       (c) =>
         c.fullName.toLowerCase().includes(q) ||
         c.phone.includes(q) ||
         c.address.toLowerCase().includes(q),
     );
-  }, [citizens, citizenSearch]);
+  }, [scopedCitizens, citizenSearch]);
 
   const pendingRegistrationsCount = useMemo(
-    () => citizenRegistrations.filter((r) => r.status === 'قيد المراجعة').length,
-    [citizenRegistrations],
+    () => scopedRegistrations.filter((r) => r.status === 'قيد المراجعة').length,
+    [scopedRegistrations],
   );
 
   const filteredRegistrations = useMemo(() => {
     const q = regSearch.trim().toLowerCase();
-    return citizenRegistrations.filter((r) => {
+    return scopedRegistrations.filter((r) => {
       if (regStatusFilter !== 'ALL' && r.status !== regStatusFilter) return false;
       if (!q) return true;
       return (
@@ -756,23 +1018,99 @@ export function AdminDashboard({
         r.address.toLowerCase().includes(q)
       );
     });
-  }, [citizenRegistrations, regSearch, regStatusFilter]);
+  }, [scopedRegistrations, regSearch, regStatusFilter]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((log) => {
+      if (auditActorFilter !== 'ALL' && log.actorUid !== auditActorFilter) {
+        return false;
+      }
+      if (auditGroupFilter !== 'ALL') {
+        const grp = AUDIT_ACTION_LABELS[log.actionType]?.group || 'other';
+        if (grp !== auditGroupFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        log.actorName.toLowerCase().includes(q) ||
+        log.targetLabel.toLowerCase().includes(q) ||
+        log.details.toLowerCase().includes(q) ||
+        (log.areaTag || '').toLowerCase().includes(q)
+      );
+    });
+  }, [auditLogs, auditSearch, auditActorFilter, auditGroupFilter]);
 
   // Handlers
-  const handleStatusChange = async (req: PortalRequest, status: RequestStatus) => {
+  const handleStatusChange = async (
+    req: PortalRequest,
+    status: RequestStatus,
+    notesOverride?: string,
+  ) => {
+    const prevStatus = req.status;
+    const effectiveNotes =
+      typeof notesOverride === 'string' ? notesOverride : req.adminNotes;
     try {
-      await updateRequestStatusAdmin({
+      const outcome = await updateRequestStatusAdmin({
         requestId: req.id,
         trackerId: req.trackerId,
         status,
+        adminNotes: effectiveNotes,
+        notifyCitizen: notifyOnSave,
+        actorName: admin?.fullName || 'إدارة البوابة',
+        requestMeta: {
+          requestCode: req.requestCode,
+          serviceTitle: req.serviceTitle,
+          applicantName: req.applicantName,
+          phone: req.phone,
+          citizenUid: req.citizenUid,
+        },
       });
+      const resolvedUid = outcome.linkedCitizenUid ?? req.citizenUid;
       setRequests((prev) =>
-        prev.map((item) => (item.id === req.id ? { ...item, status } : item)),
+        prev.map((item) =>
+          item.id === req.id
+            ? {
+                ...item,
+                status,
+                citizenUid: resolvedUid,
+                ...(typeof effectiveNotes === 'string'
+                  ? { adminNotes: effectiveNotes }
+                  : {}),
+              }
+            : item,
+        ),
       );
       if (activeRequest?.id === req.id) {
-        setActiveRequest({ ...activeRequest, status });
+        setActiveRequest({
+          ...activeRequest,
+          status,
+          citizenUid: resolvedUid,
+          ...(typeof effectiveNotes === 'string'
+            ? { adminNotes: effectiveNotes }
+            : {}),
+        });
       }
-      onNotice('تم تحديث حالة الطلب ومزامنتها في Cloud Firestore.');
+      void logAdminAction(
+        'request_status',
+        'requests',
+        req.id,
+        `${req.applicantName} · ${req.requestCode}`,
+        `تغيير حالة طلب «${req.serviceTitle}» من (${prevStatus}) إلى (${status})${
+          outcome.notified ? ' + إرسال إشعار صوتي تلقائي للمواطن' : ''
+        }`,
+      );
+
+      if (outcome.notified) {
+        onNotice(
+          outcome.pushDelivered > 0
+            ? `تم تحديث الحالة إلى «${status}» وإرسال إشعار صوتي فوري للمواطن (${outcome.pushDelivered} جهاز).`
+            : `تم تحديث الحالة إلى «${status}» وإرسال الإشعار الصوتي لملف المواطن.`,
+        );
+      } else {
+        onNotice(
+          `تم تحديث حالة الطلب إلى «${status}» (الطلب غير مرتبط بحساب مواطن مسجل لإشعاره).`,
+        );
+      }
     } catch {
       onNotice('تعذر تحديث حالة الطلب.');
     }
@@ -782,19 +1120,46 @@ export function AdminDashboard({
     if (!activeRequest || savingReqNotes) return;
     setSavingReqNotes(true);
     try {
-      await updateRequestStatusAdmin({
+      const outcome = await updateRequestStatusAdmin({
         requestId: activeRequest.id,
         trackerId: activeRequest.trackerId,
         status: activeRequest.status,
         adminNotes: activeRequestNotes,
+        notifyCitizen: notifyOnSave,
+        actorName: admin?.fullName || 'إدارة البوابة',
+        requestMeta: {
+          requestCode: activeRequest.requestCode,
+          serviceTitle: activeRequest.serviceTitle,
+          applicantName: activeRequest.applicantName,
+          phone: activeRequest.phone,
+          citizenUid: activeRequest.citizenUid,
+        },
       });
+      const resolvedUid = outcome.linkedCitizenUid ?? activeRequest.citizenUid;
       setRequests((prev) =>
         prev.map((r) =>
-          r.id === activeRequest.id ? { ...r, adminNotes: activeRequestNotes } : r,
+          r.id === activeRequest.id
+            ? { ...r, adminNotes: activeRequestNotes, citizenUid: resolvedUid }
+            : r,
         ),
       );
-      setActiveRequest({ ...activeRequest, adminNotes: activeRequestNotes });
-      onNotice('تم حفظ الملاحظات الإدارية للطلب.');
+      setActiveRequest({
+        ...activeRequest,
+        adminNotes: activeRequestNotes,
+        citizenUid: resolvedUid,
+      });
+      void logAdminAction(
+        'request_notes',
+        'requests',
+        activeRequest.id,
+        `${activeRequest.applicantName} · ${activeRequest.requestCode}`,
+        `حفظ ملاحظات الإدارة على الطلب (${activeRequest.status}): ${activeRequestNotes.slice(0, 120) || 'تم مسح الملاحظة'}`,
+      );
+      onNotice(
+        outcome.notified
+          ? 'تم حفظ الملاحظات وإرسال تنبيه صوتي تلقائي بتفاصيلها للمواطن.'
+          : 'تم حفظ الملاحظات الإدارية للطلب بنجاح.',
+      );
     } catch {
       onNotice('تعذر حفظ الملاحظات.');
     } finally {
@@ -864,6 +1229,14 @@ export function AdminDashboard({
         password: '',
         notes: '',
       });
+      void logAdminAction(
+        'citizen_create',
+        'citizens',
+        res.citizen.uid,
+        `${res.citizen.fullName} · ${res.citizen.phone}`,
+        `إنشاء حساب مواطن جديد (${res.citizen.address || 'بدون عنوان'})`,
+        res.citizen.address,
+      );
       await loadAllAdminData();
       onNotice(
         res.linkedRequests > 0
@@ -922,6 +1295,14 @@ export function AdminDashboard({
           item.uid === c.uid ? { ...item, status: nextStatus } : item,
         ),
       );
+      void logAdminAction(
+        'citizen_edit',
+        'citizens',
+        c.uid,
+        `${c.fullName} · ${c.phone}`,
+        `تغيير حالة حساب المواطن إلى (${nextStatus})`,
+        c.address,
+      );
       onNotice(`تم تحديث حالة حساب ${c.fullName} إلى (${nextStatus}).`);
     } catch {
       onNotice('تعذر تحديث حالة حساب المواطن.');
@@ -946,6 +1327,14 @@ export function AdminDashboard({
       setCitizens((prev) =>
         prev.map((c) => (c.uid === editingCitizen.uid ? editingCitizen : c)),
       );
+      void logAdminAction(
+        'citizen_edit',
+        'citizens',
+        editingCitizen.uid,
+        `${editingCitizen.fullName} · ${editingCitizen.phone}`,
+        `تحديث بيانات المواطن الأساسية (${editingCitizen.status})`,
+        editingCitizen.address,
+      );
       setEditingCitizen(null);
       onNotice('تم تحديث بيانات المواطن بنجاح.');
     } catch (error) {
@@ -965,6 +1354,14 @@ export function AdminDashboard({
       await deleteCitizenAdmin(person.uid);
       setCitizens((prev) => prev.filter((c) => c.uid !== person.uid));
       setConfirmDeleteCitizenUid(null);
+      void logAdminAction(
+        'citizen_delete',
+        'citizens',
+        person.uid,
+        `${person.fullName} · ${person.phone}`,
+        `حذف ملف المواطن نهائياً من السجلات`,
+        person.address,
+      );
       onNotice(`تم حذف ملف المواطن «${person.fullName}» من السجلات بنجاح.`);
     } catch {
       onNotice('تعذر حذف حساب المواطن.');
@@ -1019,6 +1416,14 @@ export function AdminDashboard({
         phone: res.citizen.phone,
         passcode: approvePassword,
       });
+      void logAdminAction(
+        'registration_approve',
+        'citizen_registrations',
+        approvingReg.id,
+        `${res.citizen.fullName} · ${approvingReg.regCode}`,
+        `الموافقة على طلب التسجيل وتثبيت حالة «تم التسجيل» وإصدار الحساب`,
+        approvingReg.address,
+      );
       setApprovingReg(null);
       onNotice(
         `تمت الموافقة وتثبيت حالة «تم التسجيل» للمواطن ${res.citizen.fullName}. انسخ اليوزر والرمز وأرسلهما له.`,
@@ -1057,6 +1462,14 @@ export function AdminDashboard({
             : item,
         ),
       );
+      void logAdminAction(
+        'registration_reject',
+        'citizen_registrations',
+        reg.id,
+        `${reg.fullName} · ${reg.regCode}`,
+        `رفض طلب تسجيل المواطن (${reg.phone})`,
+        reg.address,
+      );
       onNotice(`تم تحديث حالة طلب ${reg.fullName} إلى «مرفوض».`);
     } catch {
       onNotice('تعذر تحديث حالة طلب التسجيل.');
@@ -1068,6 +1481,14 @@ export function AdminDashboard({
       await deleteCitizenRegistrationAdmin(reg);
       setCitizenRegistrations((prev) => prev.filter((r) => r.id !== reg.id));
       setConfirmDeleteRegId(null);
+      void logAdminAction(
+        'registration_delete',
+        'citizen_registrations',
+        reg.id,
+        `${reg.fullName} · ${reg.regCode}`,
+        `حذف طلب التسجيل من القائمة`,
+        reg.address,
+      );
       onNotice(`تم حذف طلب تسجيل «${reg.fullName}».`);
     } catch {
       onNotice('تعذر حذف طلب التسجيل.');
@@ -1101,6 +1522,14 @@ export function AdminDashboard({
         phone: targetPerson.phone,
         passcode: assignedPass,
       });
+      void logAdminAction(
+        'citizen_reset_code',
+        'citizens',
+        effectiveUid,
+        `${targetPerson.fullName} · ${targetPerson.phone}`,
+        `إعادة تعيين رمز دخول جديد لحساب المواطن`,
+        targetPerson.address,
+      );
       setResetTarget(null);
       setResetNewPass('');
       onNotice('تم تعيين رمز الدخول الجديد للمواطن بنجاح ويمكنك عرضه أو نسخه الآن.');
@@ -1475,6 +1904,13 @@ export function AdminDashboard({
         },
         isNew,
       );
+      void logAdminAction(
+        'service_save',
+        'services',
+        id,
+        svcTitle,
+        isNew ? `إنشاء خدمة إلكترونية جديدة (${validFields.length} حقل)` : `تحديث حقول وإعدادات الخدمة`,
+      );
       resetServiceForm();
       await Promise.all([loadAllAdminData(), onPortalDataChanged()]);
       onNotice(isNew ? 'تم إنشاء الخدمة واستمارتها التلقائية.' : 'تم تحديث الخدمة بنجاح.');
@@ -1486,9 +1922,17 @@ export function AdminDashboard({
   };
 
   const handleDeleteService = async (id: string) => {
+    const targetSvc = services.find((s) => s.id === id);
     try {
       await deleteServiceAdmin(id);
       setConfirmDeleteSvcId(null);
+      void logAdminAction(
+        'service_delete',
+        'services',
+        id,
+        targetSvc?.title || id,
+        `حذف الخدمة من البوابة`,
+      );
       await Promise.all([loadAllAdminData(), onPortalDataChanged()]);
       onNotice('تم حذف الخدمة.');
     } catch {
@@ -1516,6 +1960,13 @@ export function AdminDashboard({
         },
         isNew,
       );
+      void logAdminAction(
+        'news_save',
+        'news',
+        id,
+        newsTitle,
+        isNew ? 'نشر خبر وتعميم إعلامي جديد' : 'تحديث محتوى الخبر',
+      );
       setEditingNewsId(null);
       setNewsTitle('');
       setNewsBody('');
@@ -1532,9 +1983,17 @@ export function AdminDashboard({
   };
 
   const handleDeleteNews = async (id: string) => {
+    const item = news.find((n) => n.id === id);
     try {
       await deleteNewsAdmin(id);
       setConfirmDeleteNewsId(null);
+      void logAdminAction(
+        'news_delete',
+        'news',
+        id,
+        item?.title || id,
+        'حذف خبر من البوابة',
+      );
       await Promise.all([loadAllAdminData(), onPortalDataChanged()]);
       onNotice('تم حذف الخبر.');
     } catch {
@@ -1565,6 +2024,13 @@ export function AdminDashboard({
         },
         isNew,
       );
+      void logAdminAction(
+        'section_save',
+        'sections',
+        id,
+        secTitle,
+        isNew ? 'إضافة قسم تعريفي جديد' : 'تحديث القسم التعريفي',
+      );
       setEditingSectionId(null);
       setSecTitle('');
       setSecDesc('');
@@ -1581,9 +2047,17 @@ export function AdminDashboard({
   };
 
   const handleDeleteSection = async (id: string) => {
+    const sec = sections.find((s) => s.id === id);
     try {
       await deleteSectionAdmin(id);
       setConfirmDeleteSecId(null);
+      void logAdminAction(
+        'section_delete',
+        'sections',
+        id,
+        sec?.title || id,
+        'حذف قسم تعريفي',
+      );
       await Promise.all([loadAllAdminData(), onPortalDataChanged()]);
       onNotice('تم حذف القسم.');
     } catch {
@@ -1616,6 +2090,13 @@ export function AdminDashboard({
         },
         isNew,
       );
+      void logAdminAction(
+        'inquiry_save',
+        'inquiries',
+        targetId,
+        inqTitle,
+        isNew ? 'إضافة قناة استعلام جديدة' : 'تعديل إعدادات قناة الاستعلام',
+      );
       setEditingInquiryId(null);
       setInqTitle('');
       setInqDesc('');
@@ -1640,6 +2121,13 @@ export function AdminDashboard({
       const existingList = await listAllInquiriesAdmin();
       const isNew = !existingList.some((x) => x.id === inq.id);
       await saveInquiryAdmin({ ...inq, active: !inq.active }, isNew);
+      void logAdminAction(
+        'inquiry_save',
+        'inquiries',
+        inq.id,
+        inq.title,
+        !inq.active ? 'تفعيل قناة الاستعلام للمواطنين' : 'إيقاف قناة الاستعلام مؤقتاً',
+      );
       await Promise.all([loadAllAdminData(), onPortalDataChanged()]);
       onNotice(
         !inq.active
@@ -1652,9 +2140,17 @@ export function AdminDashboard({
   };
 
   const handleDeleteInquiry = async (id: string) => {
+    const inq = inquiries.find((x) => x.id === id);
     try {
       await deleteInquiryAdmin(id);
       setConfirmDeleteInqId(null);
+      void logAdminAction(
+        'inquiry_delete',
+        'inquiries',
+        id,
+        inq?.title || id,
+        'حذف قناة استعلام',
+      );
       await Promise.all([loadAllAdminData(), onPortalDataChanged()]);
       onNotice('تم حذف الاستعلام.');
     } catch {
@@ -1686,6 +2182,14 @@ export function AdminDashboard({
         inquiryId: recordsInquiryId,
         ...newInqRecord,
       });
+      void logAdminAction(
+        'inquiry_save',
+        'inquiry_records',
+        recordsInquiryId,
+        `${newInqRecord.fullName} · ${newInqRecord.phone}`,
+        'إضافة أو تحديث سجل مواطن ضمن الاستعلام المباشر',
+        newInqRecord.address,
+      );
       setNewInqRecord({
         fullName: '',
         phone: '',
@@ -1703,9 +2207,18 @@ export function AdminDashboard({
   };
 
   const handleDeleteInquiryRecord = async (id: string) => {
+    const rec = inquiryRecords.find((r) => r.id === id);
     try {
       await deleteInquiryRecordAdmin(id);
       setInquiryRecords((prev) => prev.filter((r) => r.id !== id));
+      void logAdminAction(
+        'inquiry_delete',
+        'inquiry_records',
+        id,
+        rec ? `${rec.fullName} · ${rec.phone}` : id,
+        'حذف سجل مواطن من الاستعلام',
+        rec?.address,
+      );
       onNotice('تم حذف السجل.');
     } catch {
       onNotice('تعذر حذف السجل.');
@@ -1719,6 +2232,13 @@ export function AdminDashboard({
     setSavingSettings(true);
     try {
       await savePortalSettingsAdmin(settings);
+      void logAdminAction(
+        'settings_update',
+        'portal_settings',
+        'public',
+        settings.title,
+        'حفظ وتحديث إعدادات البوابة العامة والهوية',
+      );
       await onPortalDataChanged();
       onNotice('تم حفظ الإعدادات وتحديث الواجهة بنجاح.');
     } catch {
@@ -1779,6 +2299,13 @@ export function AdminDashboard({
         },
         isNew,
       );
+      void logAdminAction(
+        'stat_widget_save',
+        'stat_widgets',
+        id,
+        widgetTitle,
+        isNew ? 'إضافة مربع إحصائي جديد' : 'تحديث المربع الإحصائي',
+      );
       resetStatWidgetForm();
       await loadAllAdminData();
       onNotice(
@@ -1794,9 +2321,17 @@ export function AdminDashboard({
   };
 
   const handleDeleteStatWidget = async (id: string) => {
+    const w = statWidgets.find((x) => x.id === id);
     try {
       await deleteStatWidgetAdmin(id);
       setConfirmDeleteWidgetId(null);
+      void logAdminAction(
+        'stat_widget_delete',
+        'stat_widgets',
+        id,
+        w?.title || id,
+        'حذف مربع إحصائي',
+      );
       await loadAllAdminData();
       onNotice('تم حذف المربع الإحصائي.');
     } catch {
@@ -1842,7 +2377,18 @@ export function AdminDashboard({
     setAdminNeedsEmailProvider(false);
     const assignedPass = newAdmin.password;
     try {
-      const created = await createAdminAccountOwner(newAdmin);
+      const created = await createAdminAccountOwner({
+        fullName: newAdmin.fullName,
+        email: newAdmin.email,
+        password: assignedPass,
+        role: newAdmin.role,
+        roleLabel: newAdmin.roleLabel,
+        permissions:
+          newAdmin.role === 'super_admin'
+            ? [...ALL_ADMIN_PERMISSIONS]
+            : newAdmin.permissions,
+        assignedAreas: newAdmin.assignedAreas,
+      });
       setAdminsList((prev) => [...prev, created]);
       setSessionAdminPasscodes((prev) => ({
         ...prev,
@@ -1852,14 +2398,37 @@ export function AdminDashboard({
         fullName: created.fullName,
         email: created.email,
         role: created.role,
+        roleLabel: created.roleLabel,
         passcode: assignedPass,
       });
       setShowCreatedAdminReceiptPass(true);
-      setNewAdmin({ fullName: '', email: '', password: '', role: 'admin' });
-      onNotice(`تم إنشاء حساب ${created.role === 'super_admin' ? 'المشرف العام' : 'المدير'} (${created.email}) بنجاح.`);
+      void logAdminAction(
+        'admin_create',
+        'admins',
+        created.uid,
+        `${created.fullName} · ${created.email}`,
+        `إنشاء حساب ${formatAdminRoleBadge(created)} (${
+          created.assignedAreas?.length
+            ? `المناطق: ${created.assignedAreas.join('، ')}`
+            : 'كل المناطق'
+        })`,
+      );
+      setNewAdmin({
+        fullName: '',
+        email: '',
+        password: '',
+        role: 'sub_admin',
+        roleLabel: 'مشرف خدمات وطلبات',
+        permissions: ['stats', 'requests', 'services', 'inquiries'],
+        assignedAreas: [],
+        customAreaInput: '',
+      });
+      onNotice(
+        `تم إنشاء حساب ${formatAdminRoleBadge(created)} (${created.email}) بصلاحياته المحددة بنجاح.`,
+      );
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error || '');
-      let friendly = 'تعذر إضافة المدير. تأكد من صلاحيات المشرف العام.';
+      let friendly = 'تعذر إضافة المشرف. تأكد من صلاحيات المشرف العام.';
       if (msg === 'ADMIN_EMAIL_EXISTS') {
         friendly = 'هذا البريد الإلكتروني مسجل مسبقاً في Firebase Authentication.';
       } else if (msg === 'INVALID_EMAIL' || msg === 'INVALID_PHONE') {
@@ -1872,7 +2441,7 @@ export function AdminDashboard({
       ) {
         setAdminNeedsEmailProvider(true);
         friendly =
-          'يرجى تفعيل مزود «Email/Password» في Firebase Console لإضافة مدراء بالبريد وكلمة المرور.';
+          'يرجى تفعيل مزود «Email/Password» في Firebase Console لإضافة مشرفين بالبريد وكلمة المرور.';
       } else if (msg === 'NETWORK_ERROR' || msg.includes('network-request-failed')) {
         friendly = 'تعذر الاتصال بخدمة Firebase Authentication. تحقق من اتصال الإنترنت.';
       }
@@ -1891,13 +2460,59 @@ export function AdminDashboard({
           a.uid === target.uid ? { ...a, active: !target.active } : a,
         ),
       );
+      void logAdminAction(
+        'admin_update',
+        'admins',
+        target.uid,
+        `${target.fullName} · ${target.email}`,
+        !target.active ? 'تفعيل حساب المشرف' : 'إيقاف صلاحيات المشرف مؤقتاً',
+      );
       onNotice(
         !target.active
-          ? `تم تفعيل صلاحيات المدير ${target.fullName}.`
-          : `تم إيقاف صلاحيات المدير ${target.fullName}.`,
+          ? `تم تفعيل صلاحيات ${target.fullName}.`
+          : `تم إيقاف صلاحيات ${target.fullName}.`,
       );
     } catch {
-      onNotice('تعذر تحديث حالة المدير (يتطلب صلاحيات المشرف العام).');
+      onNotice('تعذر تحديث حالة المشرف (يتطلب صلاحيات المشرف العام).');
+    }
+  };
+
+  const handleSaveEditAdminAccess = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingAdminAccess || savingAdminAccess) return;
+    setSavingAdminAccess(true);
+    try {
+      const updated = await updateAdminAccessOwner(editingAdminAccess.target, {
+        fullName: editingAdminAccess.fullName,
+        role: editingAdminAccess.role,
+        roleLabel: editingAdminAccess.roleLabel,
+        permissions:
+          editingAdminAccess.role === 'super_admin'
+            ? [...ALL_ADMIN_PERMISSIONS]
+            : editingAdminAccess.permissions,
+        assignedAreas: editingAdminAccess.assignedAreas,
+        active: editingAdminAccess.active,
+      });
+      setAdminsList((prev) =>
+        prev.map((a) => (a.uid === updated.uid ? updated : a)),
+      );
+      void logAdminAction(
+        'admin_update',
+        'admins',
+        updated.uid,
+        `${updated.fullName} · ${updated.email}`,
+        `تعديل الدور إلى «${formatAdminRoleBadge(updated)}» (${
+          updated.assignedAreas?.length
+            ? `المناطق: ${updated.assignedAreas.join('، ')}`
+            : 'كل المناطق'
+        })`,
+      );
+      setEditingAdminAccess(null);
+      onNotice(`تم تحديث صلاحيات ونطاق المشرف «${updated.fullName}» بنجاح.`);
+    } catch {
+      onNotice('تعذر حفظ تعديلات الصلاحيات. تأكد من صلاحيات المشرف العام.');
+    } finally {
+      setSavingAdminAccess(false);
     }
   };
 
@@ -1936,6 +2551,13 @@ export function AdminDashboard({
       };
       await savePortalSettingsAdmin(nextSettings);
       setSettings(nextSettings);
+      void logAdminAction(
+        'settings_update',
+        'portal_settings',
+        'logo',
+        settings.title,
+        nextLogo ? 'تحديث شعار البوابة الرسمي' : 'استعادة الشعار الافتراضي للبوابة',
+      );
       await onPortalDataChanged();
       onNotice(
         nextLogo
@@ -2085,6 +2707,13 @@ export function AdminDashboard({
 
       await savePortalSettingsAdmin(nextSettings);
       setSettings(nextSettings);
+      void logAdminAction(
+        'settings_update',
+        'portal_settings',
+        'chant',
+        nextSettings.chantTitle || 'الشعار الصوتي',
+        'حفظ وتحديث إعدادات ومقطع الشعار الصوتي الرسمي',
+      );
       if (pendingChantAudio?.previewUrl) {
         URL.revokeObjectURL(pendingChantAudio.previewUrl);
       }
@@ -2126,6 +2755,13 @@ export function AdminDashboard({
       };
       await savePortalSettingsAdmin(nextSettings);
       setSettings(nextSettings);
+      void logAdminAction(
+        'settings_update',
+        'portal_settings',
+        'chant',
+        'الشعار الصوتي',
+        'حذف المقطع الصوتي المخصص واستعادة الإيقاع الرسمي',
+      );
       await onPortalDataChanged();
       onNotice('تم حذف المقطع المخصص واستعادة الإيقاع الرسمي الجاهز (Pop).');
     } catch {
@@ -2380,17 +3016,47 @@ export function AdminDashboard({
     );
   }
 
-  const navItems: Array<[AdminTab, string, typeof BarChart3]> = [
-    ['stats', 'الإحصائيات', BarChart3],
-    ['requests', 'إدارة الطلبات', ClipboardList],
-    ['citizens', 'حسابات المواطنين', Users],
-    ['notifications', 'الإشعارات والتنبيهات', Bell],
-    ['services', 'إدارة الخدمات', FileText],
-    ['inquiries', 'الاستعلامات', Search],
-    ['news', 'الأخبار والإعلانات', Newspaper],
-    ['sections', 'الأقسام التعريفية', LayoutDashboard],
-    ['settings', 'إعدادات البوابة', Settings],
-  ];
+  const navItems = (
+    [
+      ['stats', 'الإحصائيات', BarChart3, 'stats'],
+      ['requests', 'إدارة الطلبات والأرشفة', ClipboardList, 'requests'],
+      ['citizens', 'حسابات المواطنين', Users, 'citizens'],
+      ['notifications', 'الإشعارات والتنبيهات', Bell, 'notifications'],
+      ['services', 'إدارة الخدمات', FileText, 'services'],
+      ['inquiries', 'الاستعلامات', Search, 'inquiries'],
+      ['news', 'الأخبار والإعلانات', Newspaper, 'news'],
+      ['sections', 'الأقسام التعريفية', LayoutDashboard, 'sections'],
+      ['audit_logs', 'سجل النشاط والرقابة', Activity, 'audit_logs'],
+      ['settings', 'إعدادات البوابة', Settings, 'settings'],
+    ] as Array<[AdminTab, string, typeof BarChart3, AdminPermission]>
+  ).filter(([, , , perm]) =>
+    perm === 'audit_logs'
+      ? isSuperAdminProfile(admin) || adminHasPermission(admin, 'audit_logs')
+      : adminHasPermission(admin, perm),
+  );
+
+  const exportAuditLogsExcel = () => {
+    if (filteredAuditLogs.length === 0) {
+      onNotice('لا توجد سجلات نشاط مطابقة للتصدير.');
+      return;
+    }
+    const rows = filteredAuditLogs.map((l, idx) => ({
+      ت: idx + 1,
+      التاريخ: new Date(l.createdAt).toLocaleString('ar-IQ'),
+      المشرف: l.actorName,
+      البريد: l.actorEmail || '—',
+      الصلاحية: formatAdminRoleBadge({ role: l.actorRole }),
+      الإجراء: AUDIT_ACTION_LABELS[l.actionType]?.label || l.actionType,
+      المستهدف: l.targetLabel,
+      النطاق: l.areaTag || 'كل المناطق',
+      التفاصيل: l.details,
+    }));
+    const wb = XLSX.utils.book_new();
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.utils.book_append_sheet(wb, autoSizeSheet(rows), 'سجل النشاط');
+    XLSX.writeFile(wb, `سجل-نشاط-المشرفين-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    onNotice('تم تحميل سجل نشاط المشرفين بصيغة إكسل بنجاح.');
+  };
 
   return (
     <main className="page container">
@@ -2398,8 +3064,7 @@ export function AdminDashboard({
         <span className="kicker">إدارة البوابة المركزية · Cloud Firestore</span>
         <h1>لوحة التحكم الإدارية</h1>
         <p>
-          إدارة متكاملة للخدمات الديناميكية، الطلبات، حسابات المواطنين، الأخبار،
-          وإعدادات البوابة.
+          إدارة متكاملة للخدمات، الطلبات والأرشفة الذكية، صلاحيات المشرفين، سجل النشاط، والإشعارات الصوتية الفورية.
         </p>
       </div>
 
@@ -2409,7 +3074,7 @@ export function AdminDashboard({
             <ShieldCheck size={22} />
             <div>
               <b>{admin.fullName}</b>
-              <small>{admin.email}</small>
+              <small>{formatAdminRoleBadge(admin)} · {admin.email}</small>
             </div>
           </div>
           {navItems.map(([id, label, Icon]) => (
@@ -2426,6 +3091,11 @@ export function AdminDashboard({
                   {pendingRegistrationsCount}
                 </em>
               )}
+              {id === 'requests' && archiveCounts.active > 0 && (
+                <em className="side-count-badge tabular-nums">
+                  {archiveCounts.active}
+                </em>
+              )}
             </button>
           ))}
           <button type="button" onClick={() => void handleLogout()}>
@@ -2435,6 +3105,14 @@ export function AdminDashboard({
         </aside>
 
         <div className="admin-content">
+          {assignedAreas.length > 0 && (
+            <div className="admin-area-scope-bar" role="note">
+              <MapPin size={16} />
+              <span>
+                نطاق العرض المخصص لحسابك: <strong>{assignedAreas.join(' · ')}</strong>
+              </span>
+            </div>
+          )}
           {/* -------------------- STATS TAB -------------------- */}
           {tab === 'stats' && (() => {
             const cfg = settings?.statsConfig || DEFAULT_STATS_CONFIG;
@@ -2894,11 +3572,16 @@ export function AdminDashboard({
             );
           })()}
 
-          {/* -------------------- REQUESTS TAB -------------------- */}
+          {/* -------------------- REQUESTS & SMART ARCHIVE TAB -------------------- */}
           {tab === 'requests' && (
             <>
               <div className="admin-title">
-                <h2>إدارة الطلبات ({filteredRequests.length.toLocaleString('ar-IQ')})</h2>
+                <div>
+                  <h2>إدارة الطلبات والأرشفة الذكية ({filteredRequests.length.toLocaleString('ar-IQ')})</h2>
+                  <p className="muted" style={{ margin: '4px 0 0', fontSize: 12.5 }}>
+                    عند تغيير حالة أي طلب يتم إرسال إشعار صوتي تلقائي لهاتف المواطن (حتى عند قفل الشاشة) وأرشفة المعاملات المنجزة تلقائياً.
+                  </p>
+                </div>
                 <div className="editor-actions">
                   <button
                     type="button"
@@ -2919,6 +3602,39 @@ export function AdminDashboard({
                     تحديث
                   </button>
                 </div>
+              </div>
+
+              <div className="settings-subtabs" role="tablist" aria-label="تبويبات أرشفة الطلبات">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reqArchiveView === 'all'}
+                  className={`settings-subtab-btn ${reqArchiveView === 'all' ? 'active' : ''}`}
+                  onClick={() => setReqArchiveView('all')}
+                >
+                  <ClipboardList size={15} />
+                  <span>كل الطلبات ({archiveCounts.all.toLocaleString('ar-IQ')})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reqArchiveView === 'active'}
+                  className={`settings-subtab-btn ${reqArchiveView === 'active' ? 'active' : ''}`}
+                  onClick={() => setReqArchiveView('active')}
+                >
+                  <Clock3 size={15} />
+                  <span>الطلبات النشطة قيد المعالجة ({archiveCounts.active.toLocaleString('ar-IQ')})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reqArchiveView === 'archived'}
+                  className={`settings-subtab-btn ${reqArchiveView === 'archived' ? 'active' : ''}`}
+                  onClick={() => setReqArchiveView('archived')}
+                >
+                  <Archive size={15} />
+                  <span>الأرشيف المنجز ({archiveCounts.archived.toLocaleString('ar-IQ')})</span>
+                </button>
               </div>
 
               <div className="filter-bar">
@@ -2956,8 +3672,14 @@ export function AdminDashboard({
 
               {filteredRequests.length === 0 ? (
                 <div className="empty-state">
-                  <ClipboardList size={32} />
-                  <p>لا توجد طلبات مطابقة حالياً.</p>
+                  <FolderCheck size={32} />
+                  <p>
+                    {reqArchiveView === 'active'
+                      ? 'لا توجد طلبات نشطة بانتظار المراجعة حالياً.'
+                      : reqArchiveView === 'archived'
+                        ? 'لا توجد معاملات مؤرشفة مطابقة حتى الآن.'
+                        : 'لا توجد طلبات مطابقة حالياً.'}
+                  </p>
                 </div>
               ) : (
                 <div className="table-wrap">
@@ -2970,7 +3692,7 @@ export function AdminDashboard({
                         <th>الهاتف</th>
                         <th>التاريخ</th>
                         <th>الحالة</th>
-                        <th>تغيير الحالة</th>
+                        <th>تغيير الحالة + تنبيه صوتي</th>
                         <th>تفاصيل</th>
                       </tr>
                     </thead>
@@ -3015,6 +3737,7 @@ export function AdminDashboard({
                               onClick={() => {
                                 setActiveRequest(r);
                                 setActiveRequestNotes(r.adminNotes || '');
+                                setNotifyOnSave(true);
                               }}
                             >
                               <Eye size={14} />
@@ -3035,7 +3758,7 @@ export function AdminDashboard({
             <>
               <div className="admin-title">
                 <h2>
-                  إدارة المواطنين وطلبات التسجيل ({citizens.length.toLocaleString('ar-IQ')})
+                  إدارة المواطنين وطلبات التسجيل ({scopedCitizens.length.toLocaleString('ar-IQ')})
                 </h2>
                 <div className="editor-actions">
                   <button
@@ -3069,7 +3792,7 @@ export function AdminDashboard({
                 >
                   <Users size={16} />
                   <span>
-                    حسابات المواطنين ({citizens.length.toLocaleString('ar-IQ')})
+                    حسابات المواطنين ({scopedCitizens.length.toLocaleString('ar-IQ')})
                   </span>
                 </button>
                 <button
@@ -3458,7 +4181,18 @@ export function AdminDashboard({
                             const isCodeShown = Boolean(revealedCitizenCodeIds[person.uid]);
                             return (
                               <tr key={person.uid}>
-                                <td className="font-bold">{person.fullName}</td>
+                                <td className="font-bold">
+                                  <div className="admin-citizen-name-cell">
+                                    {person.photoUrl && (
+                                      <img
+                                        src={person.photoUrl}
+                                        alt={person.fullName}
+                                        className="admin-citizen-thumb"
+                                      />
+                                    )}
+                                    <span>{person.fullName}</span>
+                                  </div>
+                                </td>
                                 <td>{person.motherName || '—'}</td>
                                 <td className="tabular-nums">{person.phone}</td>
                                 <td>
@@ -5412,9 +6146,40 @@ export function AdminDashboard({
                     )}
                   </form>
 
-                  {admin.role === 'super_admin' && (
+                  {isSuperAdminProfile(admin) && (
                     <form className="editor-card" onSubmit={handleCreateAdmin}>
-                      <h3>إضافة مدير أو مشرف عام جديد (بريد إلكتروني ورمز دخول)</h3>
+                      <h3>
+                        <UserCog size={17} /> إنشاء حساب مشرف فرعي أو مدير بصلاحيات مخصصة حسب الملفات والمناطق
+                      </h3>
+                      <p className="muted" style={{ margin: '0 0 8px', fontSize: 12.5 }}>
+                        اختر قالب الصلاحيات الجاهز (مشرف خدمات، مشرف إعلام، مشرف قضاء/منطقة) أو حدد الصلاحيات ونطاق المناطق يدوياً.
+                      </p>
+
+                      <div className="subadmin-presets-row">
+                        {SUB_ADMIN_ROLE_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`subadmin-preset-btn ${
+                              newAdmin.role === 'sub_admin' && newAdmin.roleLabel === preset.label
+                                ? 'active'
+                                : ''
+                            }`}
+                            onClick={() =>
+                              setNewAdmin((p) => ({
+                                ...p,
+                                role: 'sub_admin',
+                                roleLabel: preset.label,
+                                permissions: [...preset.permissions],
+                              }))
+                            }
+                          >
+                            <strong>{preset.label}</strong>
+                            <small>{preset.desc}</small>
+                          </button>
+                        ))}
+                      </div>
+
                       <div className="form-grid-2">
                         <input
                           required
@@ -5422,7 +6187,7 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setNewAdmin((p) => ({ ...p, fullName: e.target.value }))
                           }
-                          placeholder="اسم المدير الكامل *"
+                          placeholder="اسم المشرف / المدير الكامل *"
                         />
                         <input
                           required
@@ -5473,31 +6238,181 @@ export function AdminDashboard({
                         </div>
                         <select
                           value={newAdmin.role}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextRole = e.target.value as AdminRole;
                             setNewAdmin((p) => ({
                               ...p,
-                              role: e.target.value as 'admin' | 'super_admin',
-                            }))
-                          }
+                              role: nextRole,
+                              roleLabel:
+                                nextRole === 'super_admin'
+                                  ? 'مشرف عام'
+                                  : nextRole === 'admin'
+                                    ? 'مدير نظام'
+                                    : p.roleLabel || 'مشرف فرعي',
+                              permissions:
+                                nextRole === 'super_admin'
+                                  ? [...ALL_ADMIN_PERMISSIONS]
+                                  : p.permissions,
+                            }));
+                          }}
                         >
-                          <option value="admin">مدير</option>
-                          <option value="super_admin">مشرف عام</option>
+                          <option value="sub_admin">مشرف فرعي (صلاحيات ومناطق محددة)</option>
+                          <option value="admin">مدير (صلاحيات مخصصة / كاملة)</option>
+                          <option value="super_admin">مشرف عام (كامل الصلاحيات والرقابة)</option>
                         </select>
                       </div>
+
+                      {newAdmin.role !== 'super_admin' && (
+                        <>
+                          <label className="field-label">
+                            <span>المسمى التخصصي الظاهر للمشرف (مثلاً: مشرف قضاء الشطرة، مشرف إعلام)</span>
+                            <input
+                              value={newAdmin.roleLabel}
+                              maxLength={80}
+                              onChange={(e) =>
+                                setNewAdmin((p) => ({ ...p, roleLabel: e.target.value }))
+                              }
+                              placeholder="مثال: مشرف خدمات · قضاء الشطرة"
+                            />
+                          </label>
+
+                          <div className="subadmin-perms-box">
+                            <div className="subadmin-box-head">
+                              <strong>صلاحيات الملفات والأقسام المسموح بها:</strong>
+                              <button
+                                type="button"
+                                className="btn btn-light"
+                                style={{ padding: '4px 10px', fontSize: 11 }}
+                                onClick={() =>
+                                  setNewAdmin((p) => ({
+                                    ...p,
+                                    permissions:
+                                      p.permissions.length === ALL_ADMIN_PERMISSIONS.length - 1
+                                        ? ['stats', 'requests']
+                                        : ALL_ADMIN_PERMISSIONS.filter((k) => k !== 'audit_logs'),
+                                  }))
+                                }
+                              >
+                                تحديد الكل / الأساسي
+                              </button>
+                            </div>
+                            <div className="subadmin-perms-grid">
+                              {ALL_ADMIN_PERMISSIONS.map((perm) => {
+                                const checked = newAdmin.permissions.includes(perm);
+                                return (
+                                  <label key={perm} className={`subadmin-perm-item ${checked ? 'checked' : ''}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setNewAdmin((p) => ({
+                                          ...p,
+                                          permissions: checked
+                                            ? p.permissions.filter((x) => x !== perm)
+                                            : [...p.permissions, perm],
+                                        }))
+                                      }
+                                    />
+                                    <div>
+                                      <b>{ADMIN_PERMISSION_META[perm].label}</b>
+                                      <small>{ADMIN_PERMISSION_META[perm].desc}</small>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="subadmin-perms-box">
+                            <div className="subadmin-box-head">
+                              <strong>
+                                <MapPin size={14} /> نطاق الأقضية والمناطق الجغرافية (اختياري — اتركه فارغاً لعرض كل المناطق):
+                              </strong>
+                              {newAdmin.assignedAreas.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-light"
+                                  style={{ padding: '4px 10px', fontSize: 11 }}
+                                  onClick={() =>
+                                    setNewAdmin((p) => ({ ...p, assignedAreas: [] }))
+                                  }
+                                >
+                                  إتاحة كل المناطق
+                                </button>
+                              )}
+                            </div>
+                            <div className="subadmin-areas-chips">
+                              {AREA_SCOPE_SUGGESTIONS.map((area) => {
+                                const active = newAdmin.assignedAreas.includes(area);
+                                return (
+                                  <button
+                                    key={area}
+                                    type="button"
+                                    className={`area-chip-btn ${active ? 'active' : ''}`}
+                                    onClick={() =>
+                                      setNewAdmin((p) => ({
+                                        ...p,
+                                        assignedAreas: active
+                                          ? p.assignedAreas.filter((x) => x !== area)
+                                          : [...p.assignedAreas, area],
+                                      }))
+                                    }
+                                  >
+                                    {area}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                              <input
+                                value={newAdmin.customAreaInput}
+                                onChange={(e) =>
+                                  setNewAdmin((p) => ({ ...p, customAreaInput: e.target.value }))
+                                }
+                                placeholder="أضف منطقة أو ناحية مخصصة (مثال: حي الحسين، قضاء الفهود)..."
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-outline-dark"
+                                style={{ whiteSpace: 'nowrap' }}
+                                onClick={() => {
+                                  const val = newAdmin.customAreaInput.trim();
+                                  if (!val) return;
+                                  setNewAdmin((p) => ({
+                                    ...p,
+                                    assignedAreas: p.assignedAreas.includes(val)
+                                      ? p.assignedAreas
+                                      : [...p.assignedAreas, val],
+                                    customAreaInput: '',
+                                  }));
+                                }}
+                              >
+                                <Plus size={14} /> إضافة منطقة
+                              </button>
+                            </div>
+                            {newAdmin.assignedAreas.length > 0 && (
+                              <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                                المناطق المحددة: <b>{newAdmin.assignedAreas.join(' · ')}</b>
+                              </p>
+                            )}
+                          </div>
+                        </>
+                      )}
+
                       <button
                         type="submit"
                         className="btn btn-primary"
                         disabled={creatingAdmin}
                       >
                         <Plus size={16} />
-                        {creatingAdmin ? 'جارٍ الإنشاء…' : 'إضافة المدير واعتماد صلاحيته'}
+                        {creatingAdmin ? 'جارٍ الإنشاء…' : 'إضافة المشرف واعتماد صلاحياته'}
                       </button>
 
                       {createdAdminReceipt && (
                         <div className="result-card" style={{ marginTop: 12 }}>
                           <div className="result-head">
                             <strong>
-                              تم اعتماد {createdAdminReceipt.role === 'super_admin' ? 'المشرف العام' : 'المدير'}:{' '}
+                              تم اعتماد {formatAdminRoleBadge(createdAdminReceipt)}:{' '}
                               {createdAdminReceipt.fullName}
                             </strong>
                             <div className="editor-actions">
@@ -5515,11 +6430,11 @@ export function AdminDashboard({
                                 className="btn btn-gold"
                                 style={{ padding: '6px 10px', fontSize: 12 }}
                                 onClick={() => {
-                                  const text = `بوابة حركة الصادقون - دخول الإدارة\nالصلاحية: ${createdAdminReceipt.role === 'super_admin' ? 'مشرف عام' : 'مدير'}\nالاسم: ${createdAdminReceipt.fullName}\nالبريد (اليوزر): ${createdAdminReceipt.email}\nالرمز السري: ${createdAdminReceipt.passcode}`;
+                                  const text = `بوابة حركة الصادقون - دخول الإدارة\nالصلاحية: ${formatAdminRoleBadge(createdAdminReceipt)}\nالاسم: ${createdAdminReceipt.fullName}\nالبريد (اليوزر): ${createdAdminReceipt.email}\nالرمز السري: ${createdAdminReceipt.passcode}`;
                                   void navigator.clipboard
                                     .writeText(text)
                                     .then(() =>
-                                      onNotice('تم نسخ بيانات دخول المدير والرمز بنجاح.'),
+                                      onNotice('تم نسخ بيانات دخول المشرف والرمز بنجاح.'),
                                     )
                                     .catch(() => undefined);
                                 }}
@@ -5560,17 +6475,18 @@ export function AdminDashboard({
                   )}
 
                   <div className="settings-card">
-                    <h3>المدراء والمشرفون المعتمدون ({adminsList.length.toLocaleString('ar-IQ')})</h3>
+                    <h3>المدراء والمشرفون الفرعيون ({adminsList.length.toLocaleString('ar-IQ')})</h3>
                     <div className="table-wrap">
                       <table>
                         <thead>
                           <tr>
                             <th>الاسم</th>
                             <th>البريد الإلكتروني (اليوزر)</th>
-                            <th>الدور</th>
+                            <th>الدور والتخصص</th>
+                            <th>الصلاحيات والنطاق</th>
                             <th>الرمز السري</th>
                             <th>الحالة</th>
-                            {admin.role === 'super_admin' && <th>إجراء</th>}
+                            {isSuperAdminProfile(admin) && <th>إجراء</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -5585,8 +6501,29 @@ export function AdminDashboard({
                                   <span
                                     className={`status ${a.role === 'super_admin' ? 'status-audit' : 'status-pending'}`}
                                   >
-                                    {a.role === 'super_admin' ? 'مشرف عام' : 'مدير'}
+                                    {formatAdminRoleBadge(a)}
                                   </span>
+                                </td>
+                                <td style={{ fontSize: 12, maxWidth: 260 }}>
+                                  {a.role === 'super_admin' ? (
+                                    <span>كافة الملفات والمناطق</span>
+                                  ) : (
+                                    <div style={{ display: 'grid', gap: 3 }}>
+                                      <span>
+                                        {a.permissions && a.permissions.length > 0
+                                          ? a.permissions
+                                              .map((p) => ADMIN_PERMISSION_META[p]?.label || p)
+                                              .join(' · ')
+                                          : 'صلاحيات إدارة كاملة'}
+                                      </span>
+                                      <small className="muted">
+                                        النطاق:{' '}
+                                        {a.assignedAreas && a.assignedAreas.length > 0
+                                          ? a.assignedAreas.join('، ')
+                                          : 'كل المناطق'}
+                                      </small>
+                                    </div>
+                                  )}
                                 </td>
                                 <td>
                                   {sessionPass ? (
@@ -5616,7 +6553,7 @@ export function AdminDashboard({
                                           void navigator.clipboard
                                             .writeText(sessionPass)
                                             .then(() =>
-                                              onNotice(`تم نسخ رمز ${a.role === 'super_admin' ? 'المشرف العام' : 'المدير'} (${a.fullName}).`),
+                                              onNotice(`تم نسخ رمز ${formatAdminRoleBadge(a)} (${a.fullName}).`),
                                             )
                                             .catch(() => undefined);
                                         }}
@@ -5644,17 +6581,41 @@ export function AdminDashboard({
                                     {a.active ? 'فعال' : 'موقوف'}
                                   </span>
                                 </td>
-                                {admin.role === 'super_admin' && (
+                                {isSuperAdminProfile(admin) && (
                                   <td>
                                     {a.uid !== admin.uid ? (
-                                      <button
-                                        type="button"
-                                        className="btn btn-light"
-                                        style={{ padding: '6px 10px', fontSize: 11 }}
-                                        onClick={() => void handleToggleAdminActive(a)}
-                                      >
-                                        {a.active ? 'إيقاف' : 'تفعيل'}
-                                      </button>
+                                      <div className="editor-actions" style={{ marginTop: 0 }}>
+                                        <button
+                                          type="button"
+                                          className="btn btn-light"
+                                          style={{ padding: '6px 9px', fontSize: 11 }}
+                                          onClick={() =>
+                                            setEditingAdminAccess({
+                                              target: a,
+                                              fullName: a.fullName,
+                                              role: a.role,
+                                              roleLabel: a.roleLabel || '',
+                                              permissions:
+                                                a.permissions ??
+                                                ALL_ADMIN_PERMISSIONS.filter((k) => k !== 'audit_logs'),
+                                              assignedAreas: a.assignedAreas ?? [],
+                                              customAreaInput: '',
+                                              active: a.active,
+                                            })
+                                          }
+                                        >
+                                          <UserCog size={13} />
+                                          الصلاحيات
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-light"
+                                          style={{ padding: '6px 9px', fontSize: 11 }}
+                                          onClick={() => void handleToggleAdminActive(a)}
+                                        >
+                                          {a.active ? 'إيقاف' : 'تفعيل'}
+                                        </button>
+                                      </div>
                                     ) : (
                                       <span className="muted">الحساب الحالي</span>
                                     )}
@@ -5672,11 +6633,134 @@ export function AdminDashboard({
             </>
           )}
 
+          {/* -------------------- AUDIT LOGS TAB -------------------- */}
+          {tab === 'audit_logs' && (
+            <>
+              <div className="admin-title">
+                <div>
+                  <h2>سجل النشاط والرقابة الإدارية ({filteredAuditLogs.length.toLocaleString('ar-IQ')})</h2>
+                  <p className="muted" style={{ margin: '4px 0 0', fontSize: 12.5 }}>
+                    سجل غير قابل للتعديل يوثق بدقة كل حركة أو تعديل قام به أي مدير أو مشرف فرعي مع الوقت والمستهدف والنطاق.
+                  </p>
+                </div>
+                <div className="editor-actions">
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={exportAuditLogsExcel}
+                  >
+                    <FileSpreadsheet size={15} />
+                    تصدير السجل إكسل
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-light"
+                    onClick={() => void refreshAuditLogs()}
+                    disabled={loadingAuditLogs}
+                  >
+                    <RefreshCw size={15} />
+                    {loadingAuditLogs ? 'جارٍ التحديث…' : 'تحديث السجل'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="filter-bar">
+                <div className="filter-search">
+                  <Search size={15} />
+                  <input
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="ابحث باسم المشرف، المستهدف، أو تفاصيل التعديل..."
+                  />
+                </div>
+                <select
+                  value={auditActorFilter}
+                  onChange={(e) => setAuditActorFilter(e.target.value)}
+                >
+                  <option value="ALL">جميع المشرفين</option>
+                  {adminsList.map((a) => (
+                    <option key={a.uid} value={a.uid}>
+                      {a.fullName} ({formatAdminRoleBadge(a)})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={auditGroupFilter}
+                  onChange={(e) => setAuditGroupFilter(e.target.value)}
+                >
+                  <option value="ALL">كل أنواع النشاط</option>
+                  <option value="requests">الطلبات والأرشفة</option>
+                  <option value="citizens">المواطنون والتسجيل</option>
+                  <option value="notifications">الإشعارات الرسمية</option>
+                  <option value="content">الخدمات والأخبار والاستعلامات</option>
+                  <option value="settings">الصلاحيات والإعدادات</option>
+                </select>
+              </div>
+
+              {filteredAuditLogs.length === 0 ? (
+                <div className="empty-state">
+                  <Activity size={32} />
+                  <p>لا توجد حركات مسجلة في سجل النشاط مطابقة لخيارات البحث الحالية.</p>
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>التاريخ والوقت</th>
+                        <th>المشرف / المنفّذ</th>
+                        <th>نوع الإجراء</th>
+                        <th>السجل المستهدف</th>
+                        <th>النطاق</th>
+                        <th>التفاصيل الكاملة</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredAuditLogs.map((log) => {
+                        const meta = AUDIT_ACTION_LABELS[log.actionType];
+                        return (
+                          <tr key={log.id}>
+                            <td className="tabular-nums" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                              {new Date(log.createdAt).toLocaleString('ar-IQ')}
+                            </td>
+                            <td>
+                              <div style={{ display: 'grid', gap: 2 }}>
+                                <b>{log.actorName}</b>
+                                <small className="muted">
+                                  {formatAdminRoleBadge({ role: log.actorRole })}
+                                </small>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="status status-audit">
+                                {meta?.label || log.actionType}
+                              </span>
+                            </td>
+                            <td className="font-bold">{log.targetLabel}</td>
+                            <td style={{ fontSize: 12 }}>
+                              {log.areaTag || 'كل المناطق'}
+                            </td>
+                            <td style={{ fontSize: 12.5, lineHeight: 1.65 }}>
+                              {log.details}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+
           {/* -------------------- NOTIFICATIONS TAB -------------------- */}
           {tab === 'notifications' && (
             <AdminNotificationsTab
               admin={admin}
-              citizens={citizens}
+              citizens={scopedCitizens}
+              onAuditLogged={(entry) =>
+                setAuditLogs((prev) => [entry, ...prev])
+              }
               onNotice={onNotice}
             />
           )}
@@ -5737,7 +6821,7 @@ export function AdminDashboard({
               </label>
 
               <label>
-                <span>ملاحظات الإدارة (تظهر للمواطن في ملفه)</span>
+                <span>ملاحظات الإدارة (تظهر للمواطن في ملفه وتُرسل معه في الإشعار)</span>
                 <textarea
                   rows={3}
                   value={activeRequestNotes}
@@ -5746,15 +6830,253 @@ export function AdminDashboard({
                 />
               </label>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleSaveRequestNotes()}
-                disabled={savingReqNotes}
-              >
-                {savingReqNotes ? 'جارٍ الحفظ…' : 'حفظ الملاحظات'}
-              </button>
+              <label className="checkline">
+                <input
+                  type="checkbox"
+                  checked={notifyOnSave}
+                  onChange={(e) => setNotifyOnSave(e.target.checked)}
+                />
+                <BellRing size={15} />
+                <span>
+                  إرسال إشعار صوتي تلقائي لهاتف المواطن عند تغيير الحالة أو حفظ الملاحظات (يصل حتى عند قفل الشاشة)
+                </span>
+              </label>
+
+              <div className="editor-actions" style={{ justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleSaveRequestNotes()}
+                  disabled={savingReqNotes}
+                >
+                  <Send size={15} />
+                  {savingReqNotes
+                    ? 'جارٍ الحفظ والإرسال…'
+                    : notifyOnSave
+                      ? 'حفظ الملاحظات وإرسال إشعار صوتي للمواطن'
+                      : 'حفظ الملاحظات'}
+                </button>
+
+                {activeRequest.status !== 'مكتمل' && (
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() =>
+                      void handleStatusChange(activeRequest, 'مكتمل', activeRequestNotes)
+                    }
+                  >
+                    <CheckCircle2 size={15} />
+                    إكمال الطلب وأرشفته + إشعار المواطن
+                  </button>
+                )}
+              </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Sub-Admin Permissions & Area Scope Modal */}
+      {editingAdminAccess && (
+        <div className="modal-backdrop" onClick={() => setEditingAdminAccess(null)}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setEditingAdminAccess(null)}
+            >
+              <X size={18} />
+            </button>
+            <span className="kicker">تخصيص الصلاحيات ونطاق المناطق</span>
+            <h2>{editingAdminAccess.target.fullName}</h2>
+            <p className="muted" dir="ltr" style={{ textAlign: 'right' }}>
+              {editingAdminAccess.target.email}
+            </p>
+
+            <form onSubmit={handleSaveEditAdminAccess} className="request-form">
+              <div className="form-grid-2">
+                <label>
+                  <span>الاسم الظاهر *</span>
+                  <input
+                    required
+                    value={editingAdminAccess.fullName}
+                    onChange={(e) =>
+                      setEditingAdminAccess((p) =>
+                        p ? { ...p, fullName: e.target.value } : p,
+                      )
+                    }
+                  />
+                </label>
+                <label>
+                  <span>الدور الإداري</span>
+                  <select
+                    value={editingAdminAccess.role}
+                    onChange={(e) =>
+                      setEditingAdminAccess((p) =>
+                        p
+                          ? {
+                              ...p,
+                              role: e.target.value as AdminRole,
+                              permissions:
+                                e.target.value === 'super_admin'
+                                  ? [...ALL_ADMIN_PERMISSIONS]
+                                  : p.permissions,
+                            }
+                          : p,
+                      )
+                    }
+                  >
+                    <option value="sub_admin">مشرف فرعي</option>
+                    <option value="admin">مدير</option>
+                    <option value="super_admin">مشرف عام</option>
+                  </select>
+                </label>
+              </div>
+
+              {editingAdminAccess.role !== 'super_admin' && (
+                <>
+                  <label>
+                    <span>المسمى التخصصي</span>
+                    <input
+                      value={editingAdminAccess.roleLabel}
+                      onChange={(e) =>
+                        setEditingAdminAccess((p) =>
+                          p ? { ...p, roleLabel: e.target.value } : p,
+                        )
+                      }
+                      placeholder="مثال: مشرف خدمات · قضاء الشطرة"
+                    />
+                  </label>
+
+                  <div className="subadmin-perms-box">
+                    <div className="subadmin-box-head">
+                      <strong>الصلاحيات الممنوحة:</strong>
+                    </div>
+                    <div className="subadmin-perms-grid">
+                      {ALL_ADMIN_PERMISSIONS.map((perm) => {
+                        const checked = editingAdminAccess.permissions.includes(perm);
+                        return (
+                          <label
+                            key={perm}
+                            className={`subadmin-perm-item ${checked ? 'checked' : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setEditingAdminAccess((p) =>
+                                  p
+                                    ? {
+                                        ...p,
+                                        permissions: checked
+                                          ? p.permissions.filter((x) => x !== perm)
+                                          : [...p.permissions, perm],
+                                      }
+                                    : p,
+                                )
+                              }
+                            />
+                            <div>
+                              <b>{ADMIN_PERMISSION_META[perm].label}</b>
+                              <small>{ADMIN_PERMISSION_META[perm].desc}</small>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="subadmin-perms-box">
+                    <div className="subadmin-box-head">
+                      <strong>
+                        <MapPin size={14} /> نطاق المناطق الجغرافية:
+                      </strong>
+                      {editingAdminAccess.assignedAreas.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-light"
+                          style={{ padding: '4px 10px', fontSize: 11 }}
+                          onClick={() =>
+                            setEditingAdminAccess((p) =>
+                              p ? { ...p, assignedAreas: [] } : p,
+                            )
+                          }
+                        >
+                          إتاحة كل المناطق
+                        </button>
+                      )}
+                    </div>
+                    <div className="subadmin-areas-chips">
+                      {AREA_SCOPE_SUGGESTIONS.map((area) => {
+                        const active = editingAdminAccess.assignedAreas.includes(area);
+                        return (
+                          <button
+                            key={area}
+                            type="button"
+                            className={`area-chip-btn ${active ? 'active' : ''}`}
+                            onClick={() =>
+                              setEditingAdminAccess((p) =>
+                                p
+                                  ? {
+                                      ...p,
+                                      assignedAreas: active
+                                        ? p.assignedAreas.filter((x) => x !== area)
+                                        : [...p.assignedAreas, area],
+                                    }
+                                  : p,
+                              )
+                            }
+                          >
+                            {area}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <input
+                        value={editingAdminAccess.customAreaInput}
+                        onChange={(e) =>
+                          setEditingAdminAccess((p) =>
+                            p ? { ...p, customAreaInput: e.target.value } : p,
+                          )
+                        }
+                        placeholder="أضف منطقة أو ناحية مخصصة..."
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline-dark"
+                        style={{ whiteSpace: 'nowrap' }}
+                        onClick={() => {
+                          const val = editingAdminAccess.customAreaInput.trim();
+                          if (!val) return;
+                          setEditingAdminAccess((p) =>
+                            p
+                              ? {
+                                  ...p,
+                                  assignedAreas: p.assignedAreas.includes(val)
+                                    ? p.assignedAreas
+                                    : [...p.assignedAreas, val],
+                                  customAreaInput: '',
+                                }
+                              : p,
+                          );
+                        }}
+                      >
+                        <Plus size={14} /> إضافة
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={savingAdminAccess}
+              >
+                <CheckCircle2 size={16} />
+                {savingAdminAccess ? 'جارٍ الحفظ…' : 'حفظ الصلاحيات والنطاق'}
+              </button>
+            </form>
           </div>
         </div>
       )}

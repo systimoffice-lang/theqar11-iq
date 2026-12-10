@@ -62,40 +62,50 @@ import {
   DEFAULT_STAT_WIDGETS,
   DEFAULT_STATS_CONFIG,
 } from '../data/defaultPortalData';
-import { sanitizeChantAudioUrl, sanitizeLogoUrl, sanitizeNotificationImageUrl } from '../data/portalAssets';
+import {
+  sanitizeChantAudioUrl,
+  sanitizeCitizenPhotoUrl,
+  sanitizeLogoUrl,
+  sanitizeNotificationImageUrl,
+} from '../data/portalAssets';
 import {
   extractSpreadsheetId,
   isMeaningfulShortage,
 } from './sheets-inquiry';
-import type {
-  AdminProfile,
-  CitizenProfile,
-  CitizenPushSubscription,
-  CitizenRegistrationRequest,
-  CitizenRegistrationStatus,
-  CitizenRegistrationTrackerResult,
-  CitizenSheetLookupResult,
-  DashboardStatsConfig,
-  InquiryRecord,
-  InquiryType,
-  NewsItem,
-  NotificationCategory,
-  PortalInquiry,
-  PortalNotification,
-  PortalRequest,
-  PortalSection,
-  PortalService,
-  PortalSettingsIntegration,
-  PortalSettingsPublic,
-  RequestStatus,
-  RequestTrackerResult,
-  ServiceField,
-  StatWidget,
-  StatWidgetAccent,
-  StatWidgetCountMode,
-  StatWidgetSourceType,
-  SupportersFormSubmission,
-  VoterCardStatus,
+import {
+  ALL_ADMIN_PERMISSIONS,
+  type AdminAuditLog,
+  type AdminPermission,
+  type AdminProfile,
+  type AdminRole,
+  type AuditActionType,
+  type CitizenProfile,
+  type CitizenPushSubscription,
+  type CitizenRegistrationRequest,
+  type CitizenRegistrationStatus,
+  type CitizenRegistrationTrackerResult,
+  type CitizenSheetLookupResult,
+  type DashboardStatsConfig,
+  type InquiryRecord,
+  type InquiryType,
+  type NewsItem,
+  type NotificationCategory,
+  type PortalInquiry,
+  type PortalNotification,
+  type PortalRequest,
+  type PortalSection,
+  type PortalService,
+  type PortalSettingsIntegration,
+  type PortalSettingsPublic,
+  type RequestStatus,
+  type RequestTrackerResult,
+  type ServiceField,
+  type StatWidget,
+  type StatWidgetAccent,
+  type StatWidgetCountMode,
+  type StatWidgetSourceType,
+  type SupportersFormSubmission,
+  type VoterCardStatus,
 } from '../types/portal';
 
 const BOOTSTRAP_OWNER_EMAIL = 'systimoffice@gmail.com';
@@ -133,9 +143,145 @@ function generateRequestCode(prefix = 'SQ'): string {
 
 const pendingAdminVerify = new Map<string, Promise<AdminProfile | null>>();
 
+const VALID_PERMISSION_SET = new Set<string>(ALL_ADMIN_PERMISSIONS);
+
+export const ADMIN_PERMISSION_META: Record<
+  AdminPermission,
+  { label: string; desc: string }
+> = {
+  stats: { label: 'الإحصائيات العامة', desc: 'الاطلاع على المؤشرات والصناديق الإحصائية' },
+  requests: { label: 'الطلبات والأرشفة', desc: 'مراجعة الطلبات وتغيير حالتها وإرسال تنبيهات المواطنين' },
+  citizens: { label: 'ملفات المواطنين والتسجيل', desc: 'إدارة حسابات المواطنين وطلبات التسجيل الجديدة' },
+  notifications: { label: 'مركز الإشعارات', desc: 'إرسال الإشعارات الجماعية والفردية بالصوت والخلفية' },
+  services: { label: 'الخدمات والاستمارات', desc: 'إنشاء وتعديل خدمات البوابة ونماذج التقديم' },
+  inquiries: { label: 'الاستعلامات والملفات', desc: 'إدارة استعلامات الهواتف وملفات النقص' },
+  news: { label: 'الأخبار والتعميمات', desc: 'نشر الأخبار العاجلة وشريط التعميمات' },
+  sections: { label: 'الأقسام التعريفية', desc: 'تعديل البطاقات والإرشادات العامة في الواجهة' },
+  settings: { label: 'الإعدادات والصلاحيات', desc: 'إعدادات البوابة والهوية والنشيد الرسمي' },
+  audit_logs: { label: 'سجل النشاط والرقابة', desc: 'مراقبة سجل التعديلات والحركات الإدارية' },
+};
+
+export const SUB_ADMIN_ROLE_PRESETS: Array<{
+  id: string;
+  label: string;
+  desc: string;
+  permissions: AdminPermission[];
+}> = [
+  {
+    id: 'services_supervisor',
+    label: 'مشرف خدمات وطلبات',
+    desc: 'إدارة الخدمات والنماذج، مراجعة الطلبات وتغيير حالتها وأرشفتها',
+    permissions: ['stats', 'requests', 'services', 'inquiries'],
+  },
+  {
+    id: 'media_supervisor',
+    label: 'مشرف إعلام وأخبار',
+    desc: 'نشر الأخبار العاجلة والأقسام التعريفية وإدارة الإشعارات الإعلامية',
+    permissions: ['stats', 'news', 'sections', 'notifications'],
+  },
+  {
+    id: 'area_supervisor',
+    label: 'مشرف قضاء / منطقة محددة',
+    desc: 'متابعة طلبات ومواطني منطقة محددة مع إرسال إشعارات التحديث',
+    permissions: ['stats', 'requests', 'citizens', 'notifications'],
+  },
+  {
+    id: 'citizens_supervisor',
+    label: 'مشرف مواطنين وتسجيل',
+    desc: 'قبول طلبات التسجيل الجديدة وإدارة حسابات المواطنين وملفاتهم',
+    permissions: ['stats', 'citizens', 'notifications'],
+  },
+];
+
+export const AREA_SCOPE_SUGGESTIONS: string[] = [
+  'قضاء الناصرية',
+  'قضاء الشطرة',
+  'قضاء الرفاعي',
+  'قضاء سوق الشيوخ',
+  'قضاء الغراف',
+  'قضاء قلعة سكر',
+  'قضاء الجبايش',
+  'قضاء الإصلاح',
+  'قضاء النصر',
+  'قضاء الفجر',
+  'قضاء الدواية',
+  'قضاء البطحاء',
+  'بغداد - الكرخ',
+  'بغداد - الرصافة',
+];
+
+function normalizeAdminRole(rawRole: unknown): AdminRole {
+  if (rawRole === 'super_admin') return 'super_admin';
+  if (rawRole === 'sub_admin') return 'sub_admin';
+  return 'admin';
+}
+
+function normalizePermissions(raw: unknown): AdminPermission[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .map((item) => String(item || '').trim())
+        .filter((item): item is AdminPermission => VALID_PERMISSION_SET.has(item)),
+    ),
+  );
+  return cleaned;
+}
+
+function normalizeAssignedAreas(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .map((item) => String(item || '').trim().slice(0, 80))
+        .filter((item) => item.length > 0),
+    ),
+  ).slice(0, 30);
+  return cleaned;
+}
+
+export function adminHasPermission(
+  admin: AdminProfile | null | undefined,
+  permission: AdminPermission,
+): boolean {
+  if (!admin || !admin.active) return false;
+  if (admin.role === 'super_admin') return true;
+  if (admin.email?.toLowerCase() === BOOTSTRAP_OWNER_EMAIL) return true;
+  // Backwards compatibility: legacy 'admin' docs without permissions array keep full access
+  if (admin.role === 'admin' && admin.permissions === undefined) {
+    return permission !== 'audit_logs';
+  }
+  return Array.isArray(admin.permissions) && admin.permissions.includes(permission);
+}
+
+export function isSuperAdminProfile(admin: AdminProfile | null | undefined): boolean {
+  if (!admin || !admin.active) return false;
+  return (
+    admin.role === 'super_admin' ||
+    admin.email?.toLowerCase() === BOOTSTRAP_OWNER_EMAIL
+  );
+}
+
 function normalizeAdminName(rawName: string | null | undefined, fallback = 'المشرف العام'): string {
   const cleaned = String(rawName || '').trim().slice(0, 120);
   return cleaned.length >= 2 ? cleaned : fallback;
+}
+
+function mapAdminDoc(uid: string, data: Record<string, unknown>, fallbackEmail = ''): AdminProfile {
+  const role = normalizeAdminRole(data.role);
+  const rawLabel = typeof data.roleLabel === 'string' ? data.roleLabel.trim().slice(0, 80) : '';
+  return {
+    uid,
+    email: String(data.email || fallbackEmail || ''),
+    fullName: normalizeAdminName(String(data.fullName || ''), 'مدير النظام'),
+    role,
+    roleLabel: rawLabel || undefined,
+    permissions: normalizePermissions(data.permissions),
+    assignedAreas: normalizeAssignedAreas(data.assignedAreas),
+    active: Boolean(data.active),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
 }
 
 export async function verifyAdminAccess(user: User): Promise<AdminProfile | null> {
@@ -149,17 +295,9 @@ export async function verifyAdminAccess(user: User): Promise<AdminProfile | null
     try {
       const snap = await getDoc(adminRef);
       if (snap.exists()) {
-        const data = snap.data() as Partial<AdminProfile>;
-        if (data.active === true) {
-          return {
-            uid: user.uid,
-            email: data.email || user.email || '',
-            fullName: normalizeAdminName(data.fullName || user.displayName, 'مدير النظام'),
-            role: data.role === 'super_admin' ? 'super_admin' : 'admin',
-            active: true,
-            createdAt: toIsoString(data.createdAt),
-            updatedAt: toIsoString(data.updatedAt),
-          };
+        const raw = snap.data() as Record<string, unknown>;
+        if (raw.active === true) {
+          return mapAdminDoc(user.uid, raw, user.email || '');
         }
         return null;
       }
@@ -334,6 +472,7 @@ function mapCitizenDoc(uid: string, data: Record<string, unknown>): CitizenProfi
     supportersForm: mapSupportersForm(data.supportersForm),
     notificationsEnabled: Boolean(data.notificationsEnabled),
     notificationsOptInAt: data.notificationsOptInAt ? String(data.notificationsOptInAt) : undefined,
+    photoUrl: sanitizeCitizenPhotoUrl(data.photoUrl ? String(data.photoUrl) : ''),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -821,6 +960,25 @@ export async function saveMySupportersForm(
   }
 }
 
+export async function updateMyCitizenPhoto(
+  citizenUid: string,
+  photoDataUrl: string,
+): Promise<string> {
+  const cleanPhoto = sanitizeCitizenPhotoUrl(photoDataUrl);
+  if (photoDataUrl.trim() && !cleanPhoto) {
+    throw new Error('INVALID_CITIZEN_PHOTO');
+  }
+  try {
+    await updateDoc(doc(db, 'citizens', citizenUid), {
+      photoUrl: cleanPhoto,
+      updatedAt: serverTimestamp(),
+    });
+    return cleanPhoto;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `citizens/${citizenUid}`);
+  }
+}
+
 export async function loadMyCitizenRequests(uid: string): Promise<PortalRequest[]> {
   const path = 'requests';
   try {
@@ -1097,17 +1255,61 @@ export async function updateRequestStatusAdmin(params: {
   trackerId: string;
   status: RequestStatus;
   adminNotes?: string;
-}): Promise<void> {
+  notifyCitizen?: boolean;
+  actorName?: string;
+  requestMeta?: {
+    requestCode?: string;
+    serviceTitle?: string;
+    applicantName?: string;
+    phone?: string;
+    citizenUid?: string | null;
+  };
+}): Promise<{
+  notified: boolean;
+  pushDelivered: number;
+  targetDevices: number;
+  linkedCitizenUid: string | null;
+  pushWarning?: string;
+}> {
+  let resolvedCitizenUid = String(params.requestMeta?.citizenUid || '').trim() || null;
+
+  // Auto-resolve citizen UID by phone if request wasn't linked yet
+  if (!resolvedCitizenUid && params.requestMeta?.phone && params.notifyCitizen !== false) {
+    try {
+      const variants = buildPhoneVariants(params.requestMeta.phone);
+      if (variants.length > 0) {
+        const q =
+          variants.length === 1
+            ? query(collection(db, 'citizens'), where('phone', '==', variants[0]), limit(1))
+            : query(collection(db, 'citizens'), where('phone', 'in', variants), limit(1));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          resolvedCitizenUid = snap.docs[0].id;
+        }
+      }
+    } catch {
+      // Best-effort lookup only
+    }
+  }
+
   const batch = writeBatch(db);
   const reqRef = doc(db, 'requests', params.requestId);
   const trackerRef = doc(db, 'request_trackers', params.trackerId);
+
+  const cleanNotes =
+    typeof params.adminNotes === 'string'
+      ? params.adminNotes.trim().slice(0, 1000)
+      : undefined;
 
   const reqUpdate: Record<string, unknown> = {
     status: params.status,
     updatedAt: serverTimestamp(),
   };
-  if (typeof params.adminNotes === 'string') {
-    reqUpdate.adminNotes = params.adminNotes.trim().slice(0, 1000);
+  if (typeof cleanNotes === 'string') {
+    reqUpdate.adminNotes = cleanNotes;
+  }
+  if (resolvedCitizenUid && resolvedCitizenUid !== params.requestMeta?.citizenUid) {
+    reqUpdate.citizenUid = resolvedCitizenUid;
   }
 
   batch.update(reqRef, reqUpdate);
@@ -1127,6 +1329,67 @@ export async function updateRequestStatusAdmin(params: {
       `requests/${params.requestId}`,
     );
   }
+
+  let notified = false;
+  let pushDelivered = 0;
+  let targetDevices = 0;
+  let pushWarning: string | undefined;
+
+  if (params.notifyCitizen !== false && resolvedCitizenUid) {
+    const codeLabel = params.requestMeta?.requestCode || params.requestId;
+    const serviceLabel = params.requestMeta?.serviceTitle || 'طلب خدمة';
+    const applicantLabel = params.requestMeta?.applicantName || 'المواطن الكريم';
+
+    const statusEmoji =
+      params.status === 'مقبول'
+        ? '✅'
+        : params.status === 'مكتمل'
+          ? '🎉'
+          : params.status === 'مرفوض'
+            ? '⚠️'
+            : '🔔';
+
+    const notifTitle = `${statusEmoji} تحديث حالة طلبك (${codeLabel}): ${params.status}`;
+    const bodyLines = [
+      `تم تحديث حالة معاملتك (${serviceLabel}) برقم التتبع ${codeLabel} إلى: «${params.status}».`,
+    ];
+    if (cleanNotes) {
+      bodyLines.push(`ملاحظات الإدارة: ${cleanNotes}`);
+    } else if (params.status === 'مقبول' || params.status === 'مكتمل') {
+      bodyLines.push('يرجى متابعة ملفك الشخصي للاطلاع على أي تعليمات إضافية.');
+    }
+
+    try {
+      const notifOutcome = await sendPortalNotificationAdmin({
+        title: notifTitle,
+        body: bodyLines.join('\n'),
+        category:
+          params.status === 'مقبول' || params.status === 'مكتمل'
+            ? 'general_services'
+            : 'urgent',
+        targetMode: 'citizen',
+        targetCitizenUid: resolvedCitizenUid,
+        targetCitizenName: applicantLabel,
+        playSound: true,
+        createdByName: params.actorName || 'إدارة البوابة',
+      });
+      notified = true;
+      pushDelivered = notifOutcome.deliveredCount;
+      targetDevices = notifOutcome.targetDevices;
+      pushWarning = notifOutcome.pushWarning;
+    } catch {
+      notified = false;
+      pushWarning = 'AUTO_NOTIFICATION_FAILED';
+    }
+  }
+
+  return {
+    notified,
+    pushDelivered,
+    targetDevices,
+    linkedCitizenUid: resolvedCitizenUid,
+    pushWarning,
+  };
 }
 
 function buildPhoneVariants(phone: string): string[] {
@@ -1520,6 +1783,12 @@ export async function resetCitizenPasswordAdmin(
     newPayload.notificationsEnabled = true;
     if (oldProfile.notificationsOptInAt) {
       newPayload.notificationsOptInAt = oldProfile.notificationsOptInAt;
+    }
+  }
+  if (oldProfile.photoUrl) {
+    const cleanOldPhoto = sanitizeCitizenPhotoUrl(oldProfile.photoUrl);
+    if (cleanOldPhoto) {
+      newPayload.photoUrl = cleanOldPhoto;
     }
   }
 
@@ -2310,18 +2579,7 @@ export async function deleteStatWidgetAdmin(id: string): Promise<void> {
 export async function listAdminsAdmin(): Promise<AdminProfile[]> {
   try {
     const snap = await getDocs(query(collection(db, 'admins'), limit(50)));
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        uid: d.id,
-        email: String(data.email || ''),
-        fullName: String(data.fullName || ''),
-        role: data.role === 'super_admin' ? 'super_admin' : 'admin',
-        active: Boolean(data.active),
-        createdAt: toIsoString(data.createdAt),
-        updatedAt: toIsoString(data.updatedAt),
-      };
-    });
+    return snap.docs.map((d) => mapAdminDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admins');
   }
@@ -2331,9 +2589,12 @@ export async function createAdminAccountOwner(input: {
   fullName: string;
   email: string;
   password: string;
-  role: 'admin' | 'super_admin';
+  role: AdminRole;
+  roleLabel?: string;
+  permissions?: AdminPermission[];
+  assignedAreas?: string[];
 }): Promise<AdminProfile> {
-  const cleanName = normalizeAdminName(input.fullName, 'مدير');
+  const cleanName = normalizeAdminName(input.fullName, 'مشرف');
   const cleanEmail = input.email.trim().toLowerCase();
   if (!cleanEmail || !cleanEmail.includes('@')) {
     throw new Error('INVALID_EMAIL');
@@ -2360,15 +2621,27 @@ export async function createAdminAccountOwner(input: {
     throw mapFirebaseAuthError(err);
   }
 
-  const payload = {
+  const cleanRoleLabel = String(input.roleLabel || '').trim().slice(0, 80);
+  const cleanPermissions =
+    input.role === 'super_admin'
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : normalizePermissions(input.permissions) || ['stats', 'requests'];
+  const cleanAreas = normalizeAssignedAreas(input.assignedAreas) || [];
+
+  const payload: Record<string, unknown> = {
     uid: newUid,
     email: cleanEmail,
     fullName: cleanName,
     role: input.role,
+    permissions: cleanPermissions,
+    assignedAreas: cleanAreas,
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (cleanRoleLabel) {
+    payload.roleLabel = cleanRoleLabel;
+  }
 
   try {
     await setDoc(doc(db, 'admins', newUid), payload);
@@ -2381,8 +2654,64 @@ export async function createAdminAccountOwner(input: {
     email: cleanEmail,
     fullName: cleanName,
     role: input.role,
+    roleLabel: cleanRoleLabel || undefined,
+    permissions: cleanPermissions,
+    assignedAreas: cleanAreas,
     active: true,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function updateAdminAccessOwner(
+  targetAdmin: AdminProfile,
+  updates: {
+    fullName: string;
+    role: AdminRole;
+    roleLabel?: string;
+    permissions: AdminPermission[];
+    assignedAreas: string[];
+    active: boolean;
+  },
+): Promise<AdminProfile> {
+  const cleanName = normalizeAdminName(updates.fullName, targetAdmin.fullName || 'مشرف');
+  const cleanRoleLabel = String(updates.roleLabel || '').trim().slice(0, 80);
+  const cleanPermissions =
+    updates.role === 'super_admin'
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : normalizePermissions(updates.permissions) || [];
+  const cleanAreas = normalizeAssignedAreas(updates.assignedAreas) || [];
+
+  const payload: Record<string, unknown> = {
+    uid: targetAdmin.uid,
+    email: targetAdmin.email,
+    fullName: cleanName,
+    role: updates.role,
+    roleLabel: cleanRoleLabel,
+    permissions: cleanPermissions,
+    assignedAreas: cleanAreas,
+    active: updates.active,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(doc(db, 'admins', targetAdmin.uid), payload);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `admins/${targetAdmin.uid}`,
+    );
+  }
+
+  return {
+    ...targetAdmin,
+    fullName: cleanName,
+    role: updates.role,
+    roleLabel: cleanRoleLabel || undefined,
+    permissions: cleanPermissions,
+    assignedAreas: cleanAreas,
+    active: updates.active,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -2392,14 +2721,18 @@ export async function toggleAdminStatusOwner(
   active: boolean,
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'admins', targetAdmin.uid), {
+    const payload: Record<string, unknown> = {
       uid: targetAdmin.uid,
       email: targetAdmin.email,
       fullName: targetAdmin.fullName,
       role: targetAdmin.role,
       active,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (targetAdmin.roleLabel) payload.roleLabel = targetAdmin.roleLabel;
+    if (targetAdmin.permissions) payload.permissions = targetAdmin.permissions;
+    if (targetAdmin.assignedAreas) payload.assignedAreas = targetAdmin.assignedAreas;
+    await updateDoc(doc(db, 'admins', targetAdmin.uid), payload);
   } catch (error) {
     handleFirestoreError(
       error,
@@ -3388,4 +3721,105 @@ export async function sendPortalNotificationAdmin(input: {
     pushWarning,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Immutable Admin Audit Logs (/admin_audit_logs)
+// ---------------------------------------------------------------------------
+
+export async function recordAdminAuditLog(input: {
+  actor: AdminProfile;
+  actionType: AuditActionType;
+  targetCollection: string;
+  targetId: string;
+  targetLabel: string;
+  details: string;
+  areaTag?: string;
+}): Promise<AdminAuditLog | null> {
+  const user = auth.currentUser;
+  if (!user || user.uid !== input.actor.uid) return null;
+
+  const logId = sanitizeId(
+    `log_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    'log',
+  );
+  const cleanName = normalizeAdminName(input.actor.fullName, 'مشرف');
+  const cleanEmail = String(input.actor.email || user.email || '').trim().slice(0, 254);
+  const areaTag =
+    String(
+      input.areaTag ||
+        (input.actor.assignedAreas && input.actor.assignedAreas.length > 0
+          ? input.actor.assignedAreas.join('، ')
+          : ''),
+    )
+      .trim()
+      .slice(0, 120);
+
+  const docPayload: Record<string, unknown> = {
+    id: logId,
+    actorUid: user.uid,
+    actorName: cleanName,
+    actorEmail: cleanEmail,
+    actorRole: input.actor.role,
+    actionType: String(input.actionType).slice(0, 60),
+    targetCollection: String(input.targetCollection).slice(0, 60),
+    targetId: String(input.targetId || '-').slice(0, 128),
+    targetLabel: String(input.targetLabel || '-').slice(0, 200),
+    details: String(input.details || '-').slice(0, 1000),
+    createdAt: serverTimestamp(),
+  };
+  if (areaTag) {
+    docPayload.areaTag = areaTag;
+  }
+
+  try {
+    await setDoc(doc(db, 'admin_audit_logs', logId), docPayload);
+    return {
+      id: logId,
+      actorUid: user.uid,
+      actorName: cleanName,
+      actorEmail: cleanEmail,
+      actorRole: input.actor.role,
+      actionType: input.actionType,
+      targetCollection: String(input.targetCollection),
+      targetId: String(input.targetId || '-'),
+      targetLabel: String(input.targetLabel || '-'),
+      details: String(input.details || '-'),
+      areaTag: areaTag || undefined,
+      createdAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    // Non-blocking audit log: never crash primary mutation
+    console.warn('Audit log write skipped:', err);
+    return null;
+  }
+}
+
+export async function listAuditLogsAdmin(maxCount = 250): Promise<AdminAuditLog[]> {
+  const path = 'admin_audit_logs';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), orderBy('createdAt', 'desc'), limit(maxCount)),
+    );
+    return snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        id: d.id,
+        actorUid: String(data.actorUid || ''),
+        actorName: String(data.actorName || 'مشرف'),
+        actorEmail: String(data.actorEmail || ''),
+        actorRole: normalizeAdminRole(data.actorRole),
+        actionType: String(data.actionType || 'request_status') as AuditActionType,
+        targetCollection: String(data.targetCollection || ''),
+        targetId: String(data.targetId || ''),
+        targetLabel: String(data.targetLabel || ''),
+        details: String(data.details || ''),
+        areaTag: data.areaTag ? String(data.areaTag) : undefined,
+        createdAt: toIsoString(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 

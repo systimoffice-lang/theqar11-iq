@@ -41,6 +41,35 @@ service cloud.firestore {
         );
     }
 
+    function isSuperAdmin() {
+      return isBootstrappedOwner()
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+        );
+    }
+
+    function hasPermission(perm) {
+      return isSuperAdmin()
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+          && (
+            (
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+              && !('permissions' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
+            )
+            || (
+              'permissions' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data
+              && perm in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions
+            )
+          )
+        );
+    }
+
     function isActiveCitizen() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/citizens/$(request.auth.uid))
@@ -56,11 +85,22 @@ service cloud.firestore {
     // ---------------------------------------------------------
     function isValidAdmin(data) {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'roleLabel', 'permissions', 'assignedAreas', 'active', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
-        && data.role in ['super_admin', 'admin']
+        && data.role in ['super_admin', 'admin', 'sub_admin']
+        && (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 80))
+        && (!('permissions' in data) || (
+          data.permissions is list
+          && data.permissions.size() <= 20
+          && data.permissions.hasOnly(['stats', 'requests', 'citizens', 'notifications', 'services', 'inquiries', 'news', 'sections', 'settings', 'audit_logs'])
+        ))
+        && (!('assignedAreas' in data) || (
+          data.assignedAreas is list
+          && data.assignedAreas.size() <= 30
+          && (data.assignedAreas.size() == 0 || data.assignedAreas[0] is string)
+        ))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -95,7 +135,7 @@ service cloud.firestore {
 
     function isValidCitizen(data) {
       return data.keys().hasAll(['uid', 'phone', 'fullName', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'createdBy', 'supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'photoUrl', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[0-9+]+$')
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 150
@@ -109,6 +149,7 @@ service cloud.firestore {
         && (!('supportersForm' in data) || isValidSupportersForm(data.supportersForm))
         && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
         && (!('notificationsOptInAt' in data) || (data.notificationsOptInAt is string && data.notificationsOptInAt.size() <= 60))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 150000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -372,17 +413,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'actionType', 'targetCollection', 'targetId', 'targetLabel', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorName', 'actorEmail', 'actorRole', 'actionType', 'targetCollection', 'targetId', 'targetLabel', 'details', 'areaTag', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
+        && data.actorRole in ['super_admin', 'admin', 'sub_admin']
+        && data.actionType is string && data.actionType.size() >= 2 && data.actionType.size() <= 60
+        && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 60
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetLabel is string && data.targetLabel.size() <= 200
+        && data.details is string && data.details.size() <= 1000
+        && (!('areaTag' in data) || (data.areaTag is string && data.areaTag.size() <= 120))
+        && data.createdAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Collection Rules
     // ---------------------------------------------------------
 
     // Admins: Self-promotion is strictly forbidden.
-    // Only Cloud Functions (Admin SDK) or the verified bootstrapped owner can write.
+    // Only Super Admins (including the verified bootstrapped owner) can create, configure sub-admins, or toggle accounts.
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isAdmin() || (isSignedIn() && request.auth.uid == adminId));
       allow list: if isAdmin();
       allow create: if isValidId(adminId)
-        && isBootstrappedOwner()
+        && isSuperAdmin()
         && isValidAdmin(incoming())
         && incoming().uid == adminId
         && incoming().createdAt == request.time
@@ -396,6 +454,10 @@ service cloud.firestore {
         && (
           isBootstrappedOwner()
           || (
+            isSuperAdmin()
+            && existing().email != 'systimoffice@gmail.com'
+          )
+          || (
             isAdmin()
             && request.auth.uid == adminId
             && incoming().email == existing().email
@@ -404,7 +466,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(adminId) && isBootstrappedOwner() && adminId != request.auth.uid;
+      allow delete: if isValidId(adminId) && isSuperAdmin() && adminId != request.auth.uid && existing().email != 'systimoffice@gmail.com';
     }
 
     // Citizens: PII isolated strictly to owning citizen (get only) or admins.
@@ -412,7 +474,7 @@ service cloud.firestore {
       allow get: if isValidId(citizenId) && ((isSignedIn() && request.auth.uid == citizenId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(citizenId)
-        && isAdmin()
+        && hasPermission('citizens')
         && isValidCitizen(incoming())
         && incoming().uid == citizenId
         && incoming().createdAt == request.time
@@ -424,38 +486,38 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'updatedAt'])
+            hasPermission('citizens')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'fullName', 'motherName', 'address', 'occupation', 'education', 'notes', 'status', 'supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'photoUrl', 'updatedAt'])
           )
           || (
             isActiveCitizen()
             && request.auth.uid == citizenId
             && incoming().phone == existing().phone
             && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['supportersForm', 'notificationsEnabled', 'notificationsOptInAt', 'photoUrl', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(citizenId) && isAdmin();
+      allow delete: if isValidId(citizenId) && hasPermission('citizens');
     }
 
-    // Services: Public read for active services, admin full CRUD.
+    // Services: Public read for active services, permitted admin full CRUD.
     match /services/{serviceId} {
       allow get: if isValidId(serviceId) && (existing().active == true || isAdmin());
       allow list: if existing().active == true || isAdmin();
       allow create: if isValidId(serviceId)
-        && isAdmin()
+        && hasPermission('services')
         && isValidService(incoming())
         && incoming().id == serviceId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(serviceId)
-        && isAdmin()
+        && hasPermission('services')
         && isValidService(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'desc', 'iconName', 'sheetName', 'fields', 'active', 'order', 'updatedAt']);
-      allow delete: if isValidId(serviceId) && isAdmin();
+      allow delete: if isValidId(serviceId) && hasPermission('services');
     }
 
     // Requests: Public/citizen create with strict validation; reads strictly restricted to owner or admin.
@@ -481,14 +543,14 @@ service cloud.firestore {
         )
         && existsAfter(/databases/$(database)/documents/request_trackers/$(incoming().trackerId));
       allow update: if isValidId(requestId)
-        && isAdmin()
+        && (hasPermission('requests') || hasPermission('citizens'))
         && isValidRequest(incoming())
         && incoming().requestCode == existing().requestCode
         && incoming().serviceId == existing().serviceId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'citizenUid', 'updatedAt']);
-      allow delete: if isValidId(requestId) && isAdmin();
+      allow delete: if isValidId(requestId) && hasPermission('requests');
     }
 
     // Request Trackers: Zero-PII public get by exact SHA-256 hash ID, listing strictly forbidden.
@@ -502,14 +564,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/requests/$(incoming().requestId));
       allow update: if isValidId(trackerId)
-        && isAdmin()
+        && hasPermission('requests')
         && isValidRequestTracker(incoming())
         && incoming().requestId == existing().requestId
         && incoming().requestCode == existing().requestCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isValidId(trackerId) && isAdmin();
+      allow delete: if isValidId(trackerId) && hasPermission('requests');
     }
 
     // Portal Settings: 'public' doc readable by all; 'integration', 'push_secrets' and others admin-only.
@@ -517,7 +579,7 @@ service cloud.firestore {
       allow get: if isValidId(settingId) && (settingId == 'public' || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(settingId)
-        && isAdmin()
+        && (hasPermission('settings') || (settingId in ['public', 'push_secrets'] && hasPermission('notifications')))
         && incoming().updatedAt == request.time
         && (
           (settingId == 'push_secrets' && isValidPushSecrets(incoming()))
@@ -528,7 +590,7 @@ service cloud.firestore {
           )
         );
       allow update: if isValidId(settingId)
-        && isAdmin()
+        && (hasPermission('settings') || (settingId in ['public', 'push_secrets'] && hasPermission('notifications')))
         && incoming().updatedAt == request.time
         && (
           (settingId == 'push_secrets' && isValidPushSecrets(incoming()))
@@ -538,67 +600,67 @@ service cloud.firestore {
             && (settingId != 'public' || !('sheetsEndpointUrl' in incoming()) || incoming().sheetsEndpointUrl == '')
           )
         );
-      allow delete: if isValidId(settingId) && isAdmin();
+      allow delete: if isValidId(settingId) && hasPermission('settings');
     }
 
-    // News: Published articles readable by public, admin full CRUD.
+    // News: Published articles readable by public, permitted admin full CRUD.
     match /news/{newsId} {
       allow get: if isValidId(newsId) && (existing().published == true || isAdmin());
       allow list: if existing().published == true || isAdmin();
       allow create: if isValidId(newsId)
-        && isAdmin()
+        && hasPermission('news')
         && isValidNewsItem(incoming())
         && incoming().id == newsId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(newsId)
-        && isAdmin()
+        && hasPermission('news')
         && isValidNewsItem(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'date', 'image', 'ticker', 'published', 'updatedAt']);
-      allow delete: if isValidId(newsId) && isAdmin();
+      allow delete: if isValidId(newsId) && hasPermission('news');
     }
 
-    // Sections: Published sections readable by public, admin full CRUD.
+    // Sections: Published sections readable by public, permitted admin full CRUD.
     match /sections/{sectionId} {
       allow get: if isValidId(sectionId) && (existing().published == true || isAdmin());
       allow list: if existing().published == true || isAdmin();
       allow create: if isValidId(sectionId)
-        && isAdmin()
+        && hasPermission('sections')
         && isValidSection(incoming())
         && incoming().id == sectionId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(sectionId)
-        && isAdmin()
+        && hasPermission('sections')
         && isValidSection(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'items', 'order', 'published', 'updatedAt']);
-      allow delete: if isValidId(sectionId) && isAdmin();
+      allow delete: if isValidId(sectionId) && hasPermission('sections');
     }
 
-    // Inquiries: Active inquiry types readable by public; admin full CRUD.
+    // Inquiries: Active inquiry types readable by public; permitted admin full CRUD.
     match /inquiries/{inquiryId} {
       allow get: if isValidId(inquiryId) && (existing().active == true || isAdmin());
       allow list: if existing().active == true || isAdmin();
       allow create: if isValidId(inquiryId)
-        && isAdmin()
+        && hasPermission('inquiries')
         && isValidInquiry(incoming())
         && incoming().id == inquiryId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(inquiryId)
-        && isAdmin()
+        && hasPermission('inquiries')
         && isValidInquiry(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'type', 'iconName', 'spreadsheetId', 'sheetName', 'shortageColumn', 'appsScriptUrl', 'active', 'order', 'updatedAt']);
-      allow delete: if isValidId(inquiryId) && isAdmin();
+      allow delete: if isValidId(inquiryId) && hasPermission('inquiries');
     }
 
     // Inquiry Records: Keyed by SHA-256(inquiryId + ':' + canonicalPhone); get allowed by exact hash ID, list strictly admin-only.
@@ -606,20 +668,20 @@ service cloud.firestore {
       allow get: if isValidId(recordId);
       allow list: if isAdmin();
       allow create: if isValidId(recordId)
-        && isAdmin()
+        && hasPermission('inquiries')
         && isValidInquiryRecord(incoming())
         && incoming().id == recordId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(recordId)
-        && isAdmin()
+        && hasPermission('inquiries')
         && isValidInquiryRecord(incoming())
         && incoming().id == existing().id
         && incoming().inquiryId == existing().inquiryId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'motherName', 'address', 'shortage', 'education', 'maritalStatus', 'updatedAt']);
-      allow delete: if isValidId(recordId) && isAdmin();
+      allow delete: if isValidId(recordId) && hasPermission('inquiries');
     }
 
     // Stat Widgets: Admin-configured dashboard counter cards (strictly admin-only).
@@ -627,43 +689,43 @@ service cloud.firestore {
       allow get: if isValidId(widgetId) && isAdmin();
       allow list: if isAdmin();
       allow create: if isValidId(widgetId)
-        && isAdmin()
+        && hasPermission('stats')
         && isValidStatWidget(incoming())
         && incoming().id == widgetId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(widgetId)
-        && isAdmin()
+        && hasPermission('stats')
         && isValidStatWidget(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'sourceType', 'spreadsheetId', 'sheetName', 'countMode', 'shortageColumn', 'accent', 'active', 'order', 'updatedAt']);
-      allow delete: if isValidId(widgetId) && isAdmin();
+      allow delete: if isValidId(widgetId) && hasPermission('stats');
     }
 
-    // Portal Audio Chunks: Publicly readable official chant audio clips managed strictly by admins.
+    // Portal Audio Chunks: Publicly readable official chant audio clips managed strictly by permitted admins.
     match /portal_audio_chunks/{chunkId} {
       allow get: if isValidId(chunkId);
       allow list: if existing().mediaKey == 'chant_audio' || isAdmin();
       allow create: if isValidId(chunkId)
-        && isAdmin()
+        && hasPermission('settings')
         && isValidAudioChunk(incoming())
         && incoming().id == chunkId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(chunkId)
-        && isAdmin()
+        && hasPermission('settings')
         && isValidAudioChunk(incoming())
         && incoming().id == existing().id
         && incoming().mediaKey == existing().mediaKey
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'totalChunks', 'mimeType', 'data', 'version', 'updatedAt']);
-      allow delete: if isValidId(chunkId) && isAdmin();
+      allow delete: if isValidId(chunkId) && hasPermission('settings');
     }
 
-    // Citizen Registration Requests: Public submit (initial status strictly 'قيد المراجعة'), admin review/approve/delete.
+    // Citizen Registration Requests: Public submit (initial status strictly 'قيد المراجعة'), permitted admin review/approve/delete.
     match /citizen_registrations/{regId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(regId)
@@ -674,7 +736,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(regId)
-        && isAdmin()
+        && hasPermission('citizens')
         && isValidCitizenRegistration(incoming())
         && incoming().id == existing().id
         && incoming().regCode == existing().regCode
@@ -682,7 +744,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'citizenUid', 'updatedAt']);
-      allow delete: if isValidId(regId) && isAdmin();
+      allow delete: if isValidId(regId) && hasPermission('citizens');
     }
 
     // Zero-PII Citizen Registration Trackers: Public get by exact SHA-256 hash ID, listing forbidden.
@@ -696,35 +758,35 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/citizen_registrations/$(incoming().regId));
       allow update: if isValidId(trackerId)
-        && isAdmin()
+        && hasPermission('citizens')
         && isValidCitizenRegistrationTracker(incoming())
         && incoming().regId == existing().regId
         && incoming().regCode == existing().regCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']);
-      allow delete: if isValidId(trackerId) && isAdmin();
+      allow delete: if isValidId(trackerId) && hasPermission('citizens');
     }
 
-    // Zero-PII Citizen Auth Alias Pointer: Public get by exact SHA-256 hash ID, listing forbidden, admin writes only.
+    // Zero-PII Citizen Auth Alias Pointer: Public get by exact SHA-256 hash ID, listing forbidden, citizens admin writes only.
     match /citizen_auth_aliases/{aliasId} {
       allow get: if isValidId(aliasId);
       allow list: if false;
       allow create: if isValidId(aliasId)
-        && isAdmin()
+        && hasPermission('citizens')
         && isValidCitizenAuthAlias(incoming())
         && incoming().id == aliasId
         && incoming().updatedAt == request.time;
       allow update: if isValidId(aliasId)
-        && isAdmin()
+        && hasPermission('citizens')
         && isValidCitizenAuthAlias(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['authEmail', 'updatedAt']);
-      allow delete: if isValidId(aliasId) && isAdmin();
+      allow delete: if isValidId(aliasId) && hasPermission('citizens');
     }
 
-    // Official Portal Notifications: Admin writes; active citizens read broadcast or self-targeted notices.
+    // Official Portal Notifications: Permitted admin writes; request admins may dispatch single-citizen status notifications.
     match /portal_notifications/{notificationId} {
       allow get: if isValidId(notificationId)
         && (
@@ -740,21 +802,27 @@ service cloud.firestore {
           && (existing().targetMode == 'all' || existing().targetCitizenUid == request.auth.uid)
         );
       allow create: if isValidId(notificationId)
-        && isAdmin()
+        && (
+          hasPermission('notifications')
+          || (hasPermission('requests') && incoming().targetMode == 'citizen')
+        )
         && isValidPortalNotification(incoming())
         && incoming().id == notificationId
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(notificationId)
-        && isAdmin()
+        && (
+          hasPermission('notifications')
+          || (hasPermission('requests') && existing().targetMode == 'citizen')
+        )
         && isValidPortalNotification(incoming())
         && incoming().id == existing().id
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['sentCount', 'updatedAt']);
-      allow delete: if isValidId(notificationId) && isAdmin();
+      allow delete: if isValidId(notificationId) && hasPermission('notifications');
     }
 
     // Citizen Push Subscriptions: Bound strictly to owning active citizen or admin.
@@ -780,6 +848,18 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(subId)
         && (isAdmin() || (isActiveCitizen() && existing().citizenUid == request.auth.uid));
+    }
+
+    // Immutable Admin Audit Logs: Created by active admins with actorUid == request.auth.uid; read only by super_admin or 'audit_logs' permission.
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin() && (isSuperAdmin() || hasPermission('audit_logs'));
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

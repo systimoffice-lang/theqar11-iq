@@ -29,9 +29,11 @@ import {
   listCitizenPushSubscriptionsAdmin,
   listNotificationsAdmin,
   NOTIFICATION_CATEGORIES,
+  recordAdminAuditLog,
   sendPortalNotificationAdmin,
 } from '../lib/portal-firestore';
 import type {
+  AdminAuditLog,
   AdminProfile,
   CitizenProfile,
   CitizenPushSubscription,
@@ -42,6 +44,7 @@ import type {
 interface Props {
   admin: AdminProfile;
   citizens: CitizenProfile[];
+  onAuditLogged?: (entry: AdminAuditLog) => void;
   onNotice: (msg: string) => void;
 }
 
@@ -84,7 +87,12 @@ const NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
   },
 ];
 
-export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
+export function AdminNotificationsTab({
+  admin,
+  citizens,
+  onAuditLogged,
+  onNotice,
+}: Props) {
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [subscriptions, setSubscriptions] = useState<CitizenPushSubscription[]>([]);
   const [loading, setLoading] = useState(true);
@@ -245,6 +253,22 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
         pushWarning: res.pushWarning,
       });
 
+      void recordAdminAuditLog({
+        actor: admin,
+        actionType: 'notification_send',
+        targetCollection: 'portal_notifications',
+        targetId: res.notification.id,
+        targetLabel: res.notification.title,
+        details: `${
+          targetMode === 'citizen'
+            ? `إشعار خاص إلى ${selectedTargetCitizen?.fullName || targetCitizenUid}`
+            : 'تعميم لجميع المواطنين الفعالين'
+        } · تم الدفع إلى ${res.deliveredCount} جهاز`,
+        areaTag: selectedTargetCitizen?.address || undefined,
+      }).then((saved) => {
+        if (saved && onAuditLogged) onAuditLogged(saved);
+      });
+
       if (playSound) {
         void playRoyalNotificationSound();
       }
@@ -272,10 +296,21 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
   };
 
   const handleDeleteNotification = async (id: string) => {
+    const existing = notifications.find((n) => n.id === id);
     try {
       await deleteNotificationAdmin(id);
       setNotifications((prev) => prev.filter((n) => n.id !== id));
       setConfirmDeleteId(null);
+      void recordAdminAuditLog({
+        actor: admin,
+        actionType: 'notification_delete',
+        targetCollection: 'portal_notifications',
+        targetId: id,
+        targetLabel: existing?.title || id,
+        details: 'حذف إشعار من أرشيف التنبيهات',
+      }).then((saved) => {
+        if (saved && onAuditLogged) onAuditLogged(saved);
+      });
       onNotice('تم حذف الإشعار من السجل.');
     } catch {
       onNotice('تعذر حذف الإشعار.');
@@ -627,11 +662,7 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                   <img src="/pwa-192x192.png" alt="شعار البوابة" />
                   <span>حركة الصادقون - مجموعة المركز</span>
                 </div>
-                <span className="notif-lock-time">الآن</span>
-              </div>
-
-              <div className="notif-lock-cat">
-                {NOTIFICATION_CATEGORIES[category].badgeText}
+                <span className="notif-lock-time">الآن · {NOTIFICATION_CATEGORIES[category].badgeText}</span>
               </div>
 
               <h4 className="notif-lock-title">
@@ -655,6 +686,11 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                     : 'موجه إلى: جميع المواطنين'}
                 </span>
                 <span>{playSound ? 'تنبيه صوتي مفعل' : 'صامت'}</span>
+              </div>
+
+              <div className="notif-lock-actions-preview" aria-hidden="true">
+                <span>عرض التفاصيل</span>
+                <span>إغلاق</span>
               </div>
             </div>
           </div>
@@ -688,15 +724,17 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                 )}
                 <div className="notif-archive-content">
                   <div className="notif-archive-top">
-                    <span className={`notif-cat-tag notif-cat-${n.category}`}>
-                      {NOTIFICATION_CATEGORIES[n.category]?.badgeText || 'إشعار'}
-                    </span>
-                    <span className="notif-audience-tag">
+                    <strong className="notif-archive-cat-text">
+                      {NOTIFICATION_CATEGORIES[n.category]?.badgeText || 'إشعار رسمي'}
+                    </strong>
+                    <span aria-hidden="true">·</span>
+                    <span>
                       {n.targetMode === 'citizen'
-                        ? `خاص بـ: ${n.targetCitizenName || 'مواطن محدد'}`
-                        : 'عام لجميع المواطنين'}
+                        ? `خاص بـ ${n.targetCitizenName || 'مواطن محدد'}`
+                        : 'تعميم لجميع المواطنين'}
                     </span>
-                    <span className="muted tabular-nums" style={{ fontSize: 12 }}>
+                    <span aria-hidden="true">·</span>
+                    <span className="muted tabular-nums">
                       {new Date(n.createdAt).toLocaleString('ar-IQ')}
                     </span>
                   </div>
@@ -707,9 +745,9 @@ export function AdminNotificationsTab({ admin, citizens, onNotice }: Props) {
                   <div className="notif-archive-meta">
                     <span>بواسطة: {n.createdByName}</span>
                     <span className="tabular-nums">
-                      الأجهزة المستلمة بالدفع الخلفي: {n.sentCount.toLocaleString('ar-IQ')}
+                      الدفع الخلفي: {n.sentCount.toLocaleString('ar-IQ')} جهاز
                     </span>
-                    <span>{n.playSound ? 'مع صوت رنين' : 'بدون صوت'}</span>
+                    <span>{n.playSound ? 'نغمة رنين مفعّلة' : 'صامت'}</span>
                   </div>
                 </div>
 

@@ -22,7 +22,20 @@
         },
         "role": {
           "type": "string",
-          "enum": ["super_admin", "admin"]
+          "enum": ["super_admin", "admin", "sub_admin"]
+        },
+        "roleLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Display label for custom sub-admin specialization (e.g. مشرف خدمات، مشرف إعلام، مشرف قضاء)."
+        },
+        "permissions": {
+          "type": "array",
+          "description": "Granular module permissions granted to the admin or sub-admin."
+        },
+        "assignedAreas": {
+          "type": "array",
+          "description": "Optional list of cities/districts/areas scoping this sub-admin's records."
         },
         "active": {
           "type": "boolean"
@@ -99,6 +112,11 @@
           "type": "string",
           "maxLength": 60,
           "description": "ISO timestamp when the citizen activated notifications."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 150000,
+          "description": "Citizen uploaded profile portrait image data URI."
         },
         "createdAt": {
           "type": "string",
@@ -868,6 +886,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "citizenUid", "endpoint", "p256dh", "auth", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable activity audit log recording modifications made by admins and sub-admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "admin", "sub_admin"] },
+        "actionType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetCollection": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "areaTag": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorRole", "actionType", "targetCollection", "targetId", "targetLabel", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -938,6 +976,10 @@
     "/citizen_push_subscriptions/{subId}": {
       "schema": { "$ref": "#/entities/CitizenPushSubscription" },
       "description": "Web Push subscriptions keyed by SHA-256(citizenUid + endpoint), readable only by owning citizen or active admin."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable audit log of all administrative and sub-admin modifications."
     }
   }
 }

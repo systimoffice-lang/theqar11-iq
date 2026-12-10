@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock3,
+  Download,
   Home,
   MapPin,
   Menu,
@@ -19,6 +20,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Smartphone,
   Users,
   Volume2,
   VolumeX,
@@ -84,9 +86,11 @@ import {
   type CitizenProfileTab,
 } from './components/CitizenPortalView';
 import { CitizenNotificationGateModal } from './components/CitizenNotificationGateModal';
+import { PWAInstallModal } from './components/PWAInstallModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { RoyalInquiryCard } from './components/RoyalInquiryCard';
 import { ServiceIcon } from './components/IconResolver';
+import { usePWAInstall } from './lib/usePWAInstall';
 
 type PageTab =
   | 'home'
@@ -127,6 +131,14 @@ export default function App() {
   const requestedCitizenTabRef = useRef<CitizenProfileTab | null>(null);
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
   const notificationsHydratedRef = useRef(false);
+  const [liveNotifPopup, setLiveNotifPopup] = useState<{
+    id?: string;
+    title: string;
+    body: string;
+    categoryLabel?: string;
+    imageUrl?: string;
+    playSound?: boolean;
+  } | null>(null);
 
   // Modals & UI feedback
   const [activeService, setActiveService] = useState<PortalService | null>(
@@ -134,6 +146,15 @@ export default function App() {
   );
   const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
   const [notice, setNotice] = useState('');
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('alsadiqoon_pwa_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const pwaInstall = usePWAInstall();
 
   // Inquiry state (dynamic inquiries managed by Admin)
   const [selectedInquiryId, setSelectedInquiryId] = useState<string>(
@@ -201,7 +222,14 @@ export default function App() {
       const onSwMessage = (event: MessageEvent) => {
         const data = event.data as {
           type?: string;
-          payload?: { title?: string; sound?: boolean };
+          payload?: {
+            notificationId?: string;
+            title?: string;
+            body?: string;
+            categoryLabel?: string;
+            image?: string;
+            sound?: boolean;
+          };
         } | null;
         if (!data) return;
         if (data.type === 'PORTAL_PUSH_RECEIVED') {
@@ -209,7 +237,14 @@ export default function App() {
             void playRoyalNotificationSound();
           }
           if (data.payload?.title) {
-            setNotice(`إشعار رسمي جديد: ${data.payload.title}`);
+            setLiveNotifPopup({
+              id: data.payload.notificationId,
+              title: data.payload.title,
+              body: data.payload.body || '',
+              categoryLabel: data.payload.categoryLabel || 'إشعار رسمي',
+              imageUrl: data.payload.image || '',
+              playSound: data.payload.sound !== false,
+            });
           }
         } else if (data.type === 'PORTAL_NOTIFICATION_OPEN') {
           requestedCitizenTabRef.current = 'notifications';
@@ -343,7 +378,23 @@ export default function App() {
           if (latest.playSound) {
             void playRoyalNotificationSound();
           }
-          setNotice(`إشعار رسمي جديد: ${latest.title}`);
+          setLiveNotifPopup({
+            id: latest.id,
+            title: latest.title,
+            body: latest.body,
+            categoryLabel:
+              latest.category === 'appointments'
+                ? 'التعيينات والوظائف'
+                : latest.category === 'new_registration'
+                  ? 'تسجيل جديد'
+                  : latest.category === 'land_plots'
+                    ? 'قطع الأراضي'
+                    : latest.category === 'urgent'
+                      ? 'تنبيه هام'
+                      : 'الخدمات والطلبات',
+            imageUrl: latest.imageUrl || '',
+            playSound: latest.playSound,
+          });
         }
       },
       () => {
@@ -360,6 +411,14 @@ export default function App() {
     citizenProfile?.notificationsEnabled,
     settings.vapidPublicKey,
   ]);
+
+  useEffect(() => {
+    if (!liveNotifPopup) return undefined;
+    const timer = window.setTimeout(() => {
+      setLiveNotifPopup(null);
+    }, 18000);
+    return () => window.clearTimeout(timer);
+  }, [liveNotifPopup]);
 
   const unreadNotificationsCount = useMemo(() => {
     if (!citizenProfile || citizenNotifications.length === 0) return 0;
@@ -421,6 +480,27 @@ export default function App() {
     setTab(p);
     setMobileOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleInstallAppClick = async () => {
+    setMobileOpen(false);
+    if (pwaInstall.canAutoInstall) {
+      const accepted = await pwaInstall.promptInstall();
+      if (accepted) {
+        setNotice('تم بدء تثبيت تطبيق حركة الصادقون - مجموعة المركز على جهازك تلقائياً.');
+        return;
+      }
+    }
+    setShowInstallModal(true);
+  };
+
+  const dismissInstallBanner = () => {
+    setInstallBannerDismissed(true);
+    try {
+      localStorage.setItem('alsadiqoon_pwa_banner_dismissed', '1');
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const selectedInquiry = useMemo(
@@ -607,6 +687,16 @@ export default function App() {
                 </span>
               )}
             </button>
+            {!pwaInstall.isInstalled && (
+              <button
+                type="button"
+                className="nav-install-btn"
+                onClick={() => void handleInstallAppClick()}
+              >
+                <Download size={15} />
+                <span>تحميل التطبيق</span>
+              </button>
+            )}
             {adminProfile && (
               <button
                 type="button"
@@ -691,6 +781,16 @@ export default function App() {
                   >
                     استعلام عن طلب
                   </button>
+                  {!pwaInstall.isInstalled && (
+                    <button
+                      type="button"
+                      className="btn btn-outline nav-hero-install-btn"
+                      onClick={() => void handleInstallAppClick()}
+                    >
+                      <Smartphone size={17} />
+                      <span>تحميل التطبيق للموبايل</span>
+                    </button>
+                  )}
                   {settings.chantEnabled && (
                     <button
                       type="button"
@@ -1140,6 +1240,7 @@ export default function App() {
           requests={citizenRequests}
           services={services.filter((s) => s.active)}
           notifications={citizenNotifications}
+          notifLastReadIso={notifLastReadIso}
           unreadNotificationsCount={unreadNotificationsCount}
           browserPushReady={browserPushReady}
           requestedProfileTab={requestedCitizenTab}
@@ -1175,6 +1276,12 @@ export default function App() {
               prev ? { ...prev, supportersForm: form } : prev,
             )
           }
+          onPhotoUpdated={(photoUrl) =>
+            setCitizenProfile((prev) =>
+              prev ? { ...prev, photoUrl } : prev,
+            )
+          }
+          onRequestAppInstall={() => void handleInstallAppClick()}
           onOpenServices={() => setPage('services')}
           onNotice={setNotice}
         />
@@ -1245,6 +1352,14 @@ export default function App() {
             <button type="button" onClick={() => setPage('inquiry')}>
               الاستعلامات
             </button>
+            {!pwaInstall.isInstalled && (
+              <button
+                type="button"
+                onClick={() => void handleInstallAppClick()}
+              >
+                تحميل التطبيق
+              </button>
+            )}
             <button type="button" onClick={() => setPage('admin')}>
               الإدارة
             </button>
@@ -1276,6 +1391,75 @@ export default function App() {
             <X size={16} />
           </button>
         </div>
+      )}
+
+      {liveNotifPopup && (
+        <aside
+          className="live-notif-popup no-print"
+          role="alert"
+          aria-label="إشعار رسمي فوري جديد"
+        >
+          <div className="live-notif-top">
+            <div className="live-notif-brand">
+              <div className="live-notif-icon">
+                <Bell size={16} />
+              </div>
+              <div>
+                <strong>{liveNotifPopup.categoryLabel || 'إشعار رسمي'}</strong>
+                <small>الآن · حركة الصادقون - مجموعة المركز</small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="live-notif-close"
+              onClick={() => setLiveNotifPopup(null)}
+              aria-label="إغلاق الإشعار"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          <div className="live-notif-content">
+            {liveNotifPopup.imageUrl && (
+              <img
+                src={liveNotifPopup.imageUrl}
+                alt=""
+                className="live-notif-thumb"
+                referrerPolicy="no-referrer"
+              />
+            )}
+            <div>
+              <h4>{liveNotifPopup.title}</h4>
+              {liveNotifPopup.body && <p>{liveNotifPopup.body}</p>}
+            </div>
+          </div>
+
+          <div className="live-notif-actions">
+            {citizenProfile && (
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => {
+                  requestedCitizenTabRef.current = 'notifications';
+                  setRequestedCitizenTab('notifications');
+                  setTab('citizen');
+                  handleMarkNotificationsRead();
+                  setLiveNotifPopup(null);
+                }}
+              >
+                <Bell size={14} />
+                <span>عرض في إشعاراتي</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn citizen-btn-ghost"
+              onClick={() => setLiveNotifPopup(null)}
+            >
+              إغلاق
+            </button>
+          </div>
+        </aside>
       )}
 
       <DynamicServiceModal
@@ -1323,6 +1507,43 @@ export default function App() {
             <p>{selectedNews.body}</p>
           </div>
         </div>
+      )}
+
+      {!pwaInstall.isInstalled && !installBannerDismissed && !chantPlayerOpen && (
+        <aside className="pwa-mobile-banner no-print" aria-label="تثبيت تطبيق البوابة على الهاتف">
+          <div className="pwa-mobile-banner-info">
+            <img src="/pwa-192x192.png" alt="" className="pwa-mobile-banner-icon" />
+            <div>
+              <strong>تطبيق حركة الصادقون - مجموعة المركز</strong>
+              <small>ثبّت التطبيق على موبايلك لتلقي التنبيهات والخدمات أسرع</small>
+            </div>
+          </div>
+          <div className="pwa-mobile-banner-actions">
+            <button
+              type="button"
+              className="btn btn-gold"
+              onClick={() => void handleInstallAppClick()}
+            >
+              <Download size={14} />
+              <span>تثبيت</span>
+            </button>
+            <button
+              type="button"
+              className="pwa-mobile-banner-close"
+              onClick={dismissInstallBanner}
+              aria-label="إغلاق شريط تحميل التطبيق"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {showInstallModal && (
+        <PWAInstallModal
+          onClose={() => setShowInstallModal(false)}
+          onNotice={setNotice}
+        />
       )}
 
       {citizenProfile && showNotificationGateModal && (

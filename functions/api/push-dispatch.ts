@@ -474,8 +474,14 @@ export const onRequest = async (context: {
     ? body.subscriptions.slice(0, 500)
     : [];
 
-  const title = fitTextWithinUtf8Bytes(String(body.payload?.title || ''), 280);
-  const messageBody = fitTextWithinUtf8Bytes(String(body.payload?.body || ''), 1400);
+  const title = fitTextWithinUtf8Bytes(
+    String(body.payload?.title || '').replace(/\s+/g, ' '),
+    260,
+  );
+  const messageBody = fitTextWithinUtf8Bytes(
+    String(body.payload?.body || '').replace(/\s+\n/g, '\n'),
+    1300,
+  );
   if (!title || !messageBody) {
     return jsonResponse({ ok: false, error: 'MISSING_NOTIFICATION_CONTENT' }, 400);
   }
@@ -511,7 +517,7 @@ export const onRequest = async (context: {
 
   // Final UTF-8 byte safety check so we never trigger 413 Payload Too Large
   if (new TextEncoder().encode(JSON.stringify(pushPayload)).length > 3400) {
-    pushPayload.body = fitTextWithinUtf8Bytes(messageBody, 650);
+    pushPayload.body = fitTextWithinUtf8Bytes(messageBody, 620);
   }
 
   const subject = String(env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();

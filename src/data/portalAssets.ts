@@ -208,3 +208,72 @@ export async function optimizeNotificationImageFile(file: File): Promise<string>
   throw new Error('IMAGE_TOO_LARGE');
 }
 
+export function sanitizeCitizenPhotoUrl(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (value.length > 150000) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/i.test(value)) {
+    return value;
+  }
+  return '';
+}
+
+export async function optimizeCitizenAvatarFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('INVALID_IMAGE_FILE');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('IMAGE_TOO_LARGE');
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('IMAGE_READ_FAILED'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('IMAGE_DECODE_FAILED'));
+    el.src = dataUrl;
+  });
+
+  const srcW = Math.max(1, img.naturalWidth || img.width || 1);
+  const srcH = Math.max(1, img.naturalHeight || img.height || 1);
+  const cropSide = Math.min(srcW, srcH);
+  const sx = Math.max(0, Math.floor((srcW - cropSide) / 2));
+  const sy = Math.max(0, Math.floor((srcH - cropSide) / 2));
+
+  const targetSide = 360;
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSide;
+  canvas.height = targetSide;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('CANVAS_UNAVAILABLE');
+  }
+
+  ctx.fillStyle = '#072c23';
+  ctx.fillRect(0, 0, targetSide, targetSide);
+  ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, targetSide, targetSide);
+
+  for (const quality of [0.84, 0.72, 0.58]) {
+    const webpOut = canvas.toDataURL('image/webp', quality);
+    if (webpOut.length <= 95000 && webpOut.startsWith('data:image/webp')) {
+      return webpOut;
+    }
+  }
+
+  for (const quality of [0.84, 0.72, 0.58, 0.45]) {
+    const jpgOut = canvas.toDataURL('image/jpeg', quality);
+    if (jpgOut.length <= 95000) {
+      return jpgOut;
+    }
+  }
+
+  throw new Error('IMAGE_TOO_LARGE');
+}
+
+

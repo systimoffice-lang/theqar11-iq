@@ -5,6 +5,7 @@ import {
   BellRing,
   Briefcase,
   CalendarDays,
+  Camera,
   CheckCircle2,
   ClipboardList,
   Clock3,
@@ -19,6 +20,7 @@ import {
   Home,
   LogIn,
   LogOut,
+  MapPin,
   MessageSquareText,
   Phone,
   Plus,
@@ -26,6 +28,8 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
+  Sparkles,
+  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -40,7 +44,9 @@ import {
   signOutPortal,
   submitCitizenRegistrationRequest,
   syncMyCitizenRequestsViaFunction,
+  updateMyCitizenPhoto,
 } from '../lib/portal-firestore';
+import { optimizeCitizenAvatarFile } from '../data/portalAssets';
 import { playRoyalNotificationSound, unlockNotificationAudio } from '../lib/notificationSound';
 import { usePWAInstall } from '../lib/usePWAInstall';
 import type {
@@ -72,6 +78,7 @@ interface Props {
   requests: PortalRequest[];
   services?: PortalService[];
   notifications?: PortalNotification[];
+  notifLastReadIso?: string;
   unreadNotificationsCount?: number;
   browserPushReady?: boolean;
   requestedProfileTab?: CitizenProfileTab | null;
@@ -83,6 +90,8 @@ interface Props {
   onCitizenSignedOut: () => void;
   onRequestsRefreshed: (reqs: PortalRequest[]) => void;
   onSupportersFormSaved: (form: SupportersFormSubmission) => void;
+  onPhotoUpdated?: (photoUrl: string) => void;
+  onRequestAppInstall?: () => void;
   onOpenServices: () => void;
   onNotice: (msg: string) => void;
 }
@@ -102,6 +111,7 @@ export function CitizenPortalView({
   requests,
   services = [],
   notifications = [],
+  notifLastReadIso = '',
   unreadNotificationsCount = 0,
   browserPushReady = false,
   requestedProfileTab = null,
@@ -113,6 +123,8 @@ export function CitizenPortalView({
   onCitizenSignedOut,
   onRequestsRefreshed,
   onSupportersFormSaved,
+  onPhotoUpdated,
+  onRequestAppInstall,
   onOpenServices,
   onNotice,
 }: Props) {
@@ -123,6 +135,7 @@ export function CitizenPortalView({
   const [loading, setLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   // Signed-in workspace navigation state
   const [profileTab, setProfileTab] = useState<CitizenProfileTab>('services');
@@ -131,6 +144,7 @@ export function CitizenPortalView({
   const [serviceSearch, setServiceSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServiceStatusFilter>('الكل');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const pwaInstall = usePWAInstall();
 
   // Registration request form state
@@ -387,6 +401,44 @@ export function CitizenPortalView({
   const handleLogout = async () => {
     await signOutPortal();
     onCitizenSignedOut();
+  };
+
+  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !citizen || uploadingPhoto) return;
+    setUploadingPhoto(true);
+    try {
+      const optimized = await optimizeCitizenAvatarFile(file);
+      const saved = await updateMyCitizenPhoto(citizen.uid, optimized);
+      onPhotoUpdated?.(saved);
+      onNotice('تم رفع وحفظ صورتك الشخصية في الملف المعتمد بنجاح.');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg === 'INVALID_IMAGE_FILE') {
+        onNotice('يرجى اختيار ملف صورة صالح (JPG أو PNG أو WebP).');
+      } else if (msg === 'IMAGE_TOO_LARGE') {
+        onNotice('حجم الصورة كبير جداً. يرجى اختيار صورة أخرى.');
+      } else {
+        onNotice('تعذر حفظ الصورة الشخصية حالياً. يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    if (!citizen || uploadingPhoto || !citizen.photoUrl) return;
+    setUploadingPhoto(true);
+    try {
+      await updateMyCitizenPhoto(citizen.uid, '');
+      onPhotoUpdated?.('');
+      onNotice('تمت إزالة الصورة الشخصية من ملفك.');
+    } catch {
+      onNotice('تعذر إزالة الصورة الشخصية حالياً.');
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const renderTrackerStatusCard = (
@@ -811,12 +863,42 @@ export function CitizenPortalView({
 
   return (
     <main className="page container citizen-profile-page">
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden-file-input"
+        onChange={(e) => void handlePhotoFileChange(e)}
+        aria-label="رفع الصورة الشخصية للمواطن"
+      />
+
       {/* Sovereign Citizen Profile Header Banner */}
       <section className="citizen-hero-banner" aria-label="ملخص الملف الشخصي للمواطن">
         <div className="citizen-hero-top">
           <div className="citizen-hero-identity">
-            <div className="citizen-monogram" aria-hidden="true">
-              <span>{getCitizenInitials(citizen.fullName)}</span>
+            <div className="citizen-avatar-wrap">
+              <div
+                className={`citizen-monogram ${citizen.photoUrl ? 'citizen-monogram-has-photo' : ''}`}
+              >
+                {citizen.photoUrl ? (
+                  <img
+                    src={citizen.photoUrl}
+                    alt={`الصورة الشخصية للمواطن ${citizen.fullName}`}
+                  />
+                ) : (
+                  <span>{getCitizenInitials(citizen.fullName)}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="citizen-avatar-edit-btn no-print"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={uploadingPhoto}
+                title={citizen.photoUrl ? 'تغيير الصورة الشخصية' : 'رفع صورة شخصية'}
+                aria-label={citizen.photoUrl ? 'تغيير الصورة الشخصية' : 'رفع صورة شخصية'}
+              >
+                <Camera size={14} />
+              </button>
             </div>
             <div className="citizen-hero-copy">
               <span className="citizen-hero-kicker">
@@ -865,6 +947,16 @@ export function CitizenPortalView({
                 </span>
               )}
             </button>
+            {!pwaInstall.isInstalled && onRequestAppInstall && (
+              <button
+                type="button"
+                className="btn citizen-btn-ghost"
+                onClick={onRequestAppInstall}
+              >
+                <Download size={15} />
+                <span>تحميل التطبيق</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn citizen-btn-ghost"
@@ -1378,11 +1470,17 @@ export function CitizenPortalView({
                     </button>
                   )}
 
-                {pwaInstall.canInstall && (
+                {!pwaInstall.isInstalled && (
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => void pwaInstall.promptInstall()}
+                    onClick={() => {
+                      if (pwaInstall.canInstall) {
+                        void pwaInstall.promptInstall();
+                      } else if (onRequestAppInstall) {
+                        onRequestAppInstall();
+                      }
+                    }}
                   >
                     <Download size={15} />
                     <span>تثبيت البوابة كتطبيق</span>
@@ -1412,46 +1510,100 @@ export function CitizenPortalView({
               </div>
             ) : (
               <div className="citizen-notif-feed">
-                {notifications.map((notif) => (
-                  <article key={notif.id} className="citizen-notif-card">
-                    {notif.imageUrl && (
-                      <div className="citizen-notif-media">
-                        <img
-                          src={notif.imageUrl}
-                          alt={notif.title}
-                          referrerPolicy="no-referrer"
-                        />
-                      </div>
-                    )}
-                    <div className="citizen-notif-body">
-                      <div className="citizen-notif-meta">
-                        <span className={`notif-cat-tag notif-cat-${notif.category}`}>
-                          {NOTIFICATION_CATEGORIES[notif.category]?.badgeText || 'إشعار رسمي'}
-                        </span>
-                        <span className="notif-audience-tag">
-                          {notif.targetMode === 'citizen'
-                            ? 'إشعار خاص بحسابك'
-                            : 'تعميم رسمي للمواطنين'}
-                        </span>
-                        <span className="muted tabular-nums">
-                          {new Date(notif.createdAt).toLocaleString('ar-IQ')}
-                        </span>
-                      </div>
+                {notifications.map((notif) => {
+                  const isUnread =
+                    !notifLastReadIso || notif.createdAt > notifLastReadIso;
+                  const catInfo =
+                    NOTIFICATION_CATEGORIES[notif.category] ||
+                    NOTIFICATION_CATEGORIES.general_services;
+                  const CatIcon =
+                    notif.category === 'appointments'
+                      ? Briefcase
+                      : notif.category === 'new_registration'
+                        ? UserPlus
+                        : notif.category === 'land_plots'
+                          ? MapPin
+                          : notif.category === 'urgent'
+                            ? BellRing
+                            : Sparkles;
+                  const isRequestAlert =
+                    notif.category === 'general_services' ||
+                    notif.title.includes('#') ||
+                    notif.title.includes('طلب');
 
-                      <h3>{notif.title}</h3>
-                      <p className="citizen-notif-text">{notif.body}</p>
+                  return (
+                    <article
+                      key={notif.id}
+                      className={`citizen-notif-card ${
+                        isUnread ? 'citizen-notif-unread' : ''
+                      }`}
+                    >
+                      {notif.imageUrl && (
+                        <div className="citizen-notif-media">
+                          <img
+                            src={notif.imageUrl}
+                            alt={notif.title}
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                      )}
+                      <div className="citizen-notif-body">
+                        <div className="citizen-notif-head-row">
+                          <div
+                            className={`citizen-notif-emblem notif-emblem-${notif.category}`}
+                          >
+                            <CatIcon size={18} />
+                          </div>
+                          <div className="citizen-notif-meta">
+                            <strong>{catInfo.badgeText}</strong>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {notif.targetMode === 'citizen'
+                                ? 'إشعار خاص بحسابك'
+                                : 'تعميم رسمي'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">
+                              {new Date(notif.createdAt).toLocaleString('ar-IQ')}
+                            </span>
+                            {isUnread && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <em className="citizen-notif-new-dot">جديد</em>
+                              </>
+                            )}
+                          </div>
+                        </div>
 
-                      <div className="citizen-notif-foot">
-                        <span>صادر عن: {notif.createdByName || 'إدارة مجموعة المركز'}</span>
-                        {notif.playSound && (
-                          <span className="citizen-notif-sound-badge">
-                            <Volume2 size={13} /> إشعار صوتي
-                          </span>
-                        )}
+                        <h3>{notif.title}</h3>
+                        <p className="citizen-notif-text">{notif.body}</p>
+
+                        <div className="citizen-notif-foot">
+                          <div className="citizen-notif-foot-meta">
+                            <span>
+                              صادر عن: {notif.createdByName || 'إدارة مجموعة المركز'}
+                            </span>
+                            {notif.playSound && (
+                              <span className="citizen-notif-sound-note">
+                                <Volume2 size={13} /> تنبيه صوتي
+                              </span>
+                            )}
+                          </div>
+                          {isRequestAlert && requests.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-light citizen-notif-jump-btn"
+                              onClick={() => setProfileTab('services')}
+                            >
+                              <ClipboardList size={14} />
+                              <span>مراجعة طلباتي</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1479,6 +1631,53 @@ export function CitizenPortalView({
               </div>
 
               <div className="royal-card-body">
+                <div className="citizen-identity-photo-row no-print">
+                  <div className="citizen-identity-avatar">
+                    {citizen.photoUrl ? (
+                      <img
+                        src={citizen.photoUrl}
+                        alt={`صورة المواطن ${citizen.fullName}`}
+                      />
+                    ) : (
+                      <span>{getCitizenInitials(citizen.fullName)}</span>
+                    )}
+                  </div>
+                  <div className="citizen-identity-photo-copy">
+                    <strong>الصورة الشخصية للمواطن</strong>
+                    <small>
+                      ارفع صورة واضحة وحديثة لحسابك لتظهر في رأس ملفك الشخصي وبطاقة الهوية المعتمدة.
+                    </small>
+                    <div className="citizen-identity-photo-actions">
+                      <button
+                        type="button"
+                        className="btn btn-gold"
+                        onClick={() => photoInputRef.current?.click()}
+                        disabled={uploadingPhoto}
+                      >
+                        <Camera size={15} />
+                        <span>
+                          {uploadingPhoto
+                            ? 'جارٍ المعالجة والحفظ…'
+                            : citizen.photoUrl
+                              ? 'تغيير الصورة الشخصية'
+                              : 'رفع صورة شخصية'}
+                        </span>
+                      </button>
+                      {citizen.photoUrl && (
+                        <button
+                          type="button"
+                          className="btn btn-outline-dark"
+                          onClick={() => void handleRemovePhoto()}
+                          disabled={uploadingPhoto}
+                        >
+                          <Trash2 size={15} />
+                          <span>حذف الصورة</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="royal-ledger-section">
                   <div className="royal-ledger-head">
                     <span>١</span>
