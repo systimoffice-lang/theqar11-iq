@@ -1,3 +1,4 @@
+import { auth } from './firebase';
 import { playRoyalNotificationSound, unlockNotificationAudio } from './notificationSound';
 import {
   saveCitizenNotificationOptIn,
@@ -23,7 +24,11 @@ export function getBrowserNotificationPermission(): NotificationPermission | 'un
 
 export function isIosDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const ua = navigator.userAgent || '';
+  return (
+    /iphone|ipad|ipod/i.test(ua) ||
+    (/macintosh/i.test(ua) && Number(navigator.maxTouchPoints || 0) > 1)
+  );
 }
 
 export function isStandalonePwa(): boolean {
@@ -67,12 +72,49 @@ export async function registerPortalServiceWorker(): Promise<ServiceWorkerRegist
     swRegistrationPromise = navigator.serviceWorker
       .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((reg) => {
+        if (reg.waiting) {
+          try {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          } catch {
+            // ignore
+          }
+        }
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              try {
+                installing.postMessage({ type: 'SKIP_WAITING' });
+              } catch {
+                // ignore
+              }
+            }
+          });
+        });
         void reg.update().catch(() => undefined);
         return reg;
       })
-      .catch(() => null);
+      .catch(() => {
+        // Never cache failed null registration forever — allow retries!
+        swRegistrationPromise = null;
+        return null;
+      });
   }
   return swRegistrationPromise;
+}
+
+async function waitForActiveServiceWorker(
+  reg: ServiceWorkerRegistration,
+): Promise<ServiceWorkerRegistration> {
+  if (reg.active) return reg;
+  const readyWithTimeout = Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<ServiceWorkerRegistration>((resolve) =>
+      window.setTimeout(() => resolve(reg), 4500),
+    ),
+  ]);
+  return readyWithTimeout.catch(() => reg);
 }
 
 export async function hasActivePushSubscriptionOnDevice(): Promise<boolean> {
@@ -80,9 +122,11 @@ export async function hasActivePushSubscriptionOnDevice(): Promise<boolean> {
   if (Notification.permission !== 'granted') return false;
   try {
     const reg = await registerPortalServiceWorker();
-    if (!reg?.pushManager) return false;
-    const sub = await reg.pushManager.getSubscription();
-    return Boolean(sub);
+    if (!reg) return false;
+    const readyReg = await waitForActiveServiceWorker(reg);
+    if (!readyReg?.pushManager) return false;
+    const sub = await readyReg.pushManager.getSubscription();
+    return Boolean(sub && sub.endpoint);
   } catch {
     return false;
   }
@@ -106,56 +150,109 @@ export async function fetchPublicVapidKey(knownKey?: string): Promise<string> {
   }
 }
 
+export interface SubscribeOutcome {
+  ok: boolean;
+  reason?: string;
+}
+
 async function subscribeBrowserPushForCitizen(
   citizen: CitizenProfile,
   vapidPublicKey: string,
-): Promise<boolean> {
-  if (!isPushSupported() || !vapidPublicKey) return false;
+): Promise<SubscribeOutcome> {
+  if (!isPushSupported()) {
+    return { ok: false, reason: 'PUSH_UNSUPPORTED' };
+  }
+  const cleanKey = String(vapidPublicKey || '').trim();
+  if (cleanKey.length < 20) {
+    return { ok: false, reason: 'VAPID_KEY_MISSING' };
+  }
 
   const reg = await registerPortalServiceWorker();
-  if (!reg) return false;
-  const readyReg = await navigator.serviceWorker.ready.catch(() => reg);
-  if (!readyReg?.pushManager) return false;
+  if (!reg) {
+    return { ok: false, reason: 'SW_UNAVAILABLE' };
+  }
 
-  const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
-  let subscription = await readyReg.pushManager.getSubscription();
+  const readyReg = await waitForActiveServiceWorker(reg);
+  if (!readyReg?.pushManager) {
+    return { ok: false, reason: 'PUSH_MANAGER_UNAVAILABLE' };
+  }
+
+  const appServerKey = urlBase64ToUint8Array(cleanKey);
+  let subscription: PushSubscription | null = null;
+
+  try {
+    subscription = await readyReg.pushManager.getSubscription();
+  } catch {
+    subscription = null;
+  }
 
   // Ensure existing subscription matches the current VAPID server key
   if (subscription?.options?.applicationServerKey) {
     const existingB64 = arrayBufferToBase64Url(subscription.options.applicationServerKey);
-    if (existingB64 && existingB64 !== vapidPublicKey) {
+    if (existingB64 && existingB64 !== cleanKey) {
       await subscription.unsubscribe().catch(() => false);
       subscription = null;
     }
   }
 
   if (!subscription) {
-    subscription = await readyReg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: appServerKey,
-    });
+    try {
+      subscription = await readyReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey,
+      });
+    } catch (firstErr) {
+      // If browser held a stale subscription, force-unsubscribe any leftover and retry once
+      try {
+        const leftover = await readyReg.pushManager.getSubscription();
+        if (leftover) {
+          await leftover.unsubscribe().catch(() => false);
+        }
+        subscription = await readyReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        });
+      } catch (retryErr) {
+        const msg =
+          retryErr instanceof Error
+            ? retryErr.message
+            : firstErr instanceof Error
+              ? firstErr.message
+              : '';
+        return {
+          ok: false,
+          reason: msg ? `PUSH_SUBSCRIBE_FAILED:${msg.slice(0, 80)}` : 'PUSH_SUBSCRIBE_FAILED',
+        };
+      }
+    }
   }
 
   const json = subscription.toJSON();
   const p256dh = String(json.keys?.p256dh || '');
-  const auth = String(json.keys?.auth || '');
-  if (!subscription.endpoint || !p256dh || !auth) return false;
+  const authKey = String(json.keys?.auth || '');
+  if (!subscription.endpoint || !p256dh || !authKey) {
+    return { ok: false, reason: 'SUBSCRIPTION_KEYS_MISSING' };
+  }
 
-  await upsertCitizenPushSubscription({
-    citizenUid: citizen.uid,
-    citizenName: citizen.fullName,
-    citizenPhone: citizen.phone,
-    endpoint: subscription.endpoint,
-    p256dh,
-    auth,
-  });
+  try {
+    await upsertCitizenPushSubscription({
+      citizenUid: citizen.uid,
+      citizenName: citizen.fullName,
+      citizenPhone: citizen.phone,
+      endpoint: subscription.endpoint,
+      p256dh,
+      auth: authKey,
+    });
+  } catch {
+    return { ok: false, reason: 'FIRESTORE_SUBSCRIPTION_SAVE_FAILED' };
+  }
 
-  return true;
+  return { ok: true };
 }
 
 /**
- * Silent re-sync whenever a previously opted-in citizen logs in on a new browser/device
- * where permission is already granted.
+ * Silent re-sync whenever a previously opted-in citizen logs in or loads
+ * the portal on a device/browser where Notification permission is already granted.
  */
 export async function syncPushSubscriptionSilentlyIfGranted(
   citizen: CitizenProfile,
@@ -166,7 +263,8 @@ export async function syncPushSubscriptionSilentlyIfGranted(
   const vapidKey = await fetchPublicVapidKey(knownVapidKey);
   if (!vapidKey) return false;
   try {
-    return await subscribeBrowserPushForCitizen(citizen, vapidKey);
+    const res = await subscribeBrowserPushForCitizen(citizen, vapidKey);
+    return res.ok;
   } catch {
     return false;
   }
@@ -175,28 +273,41 @@ export async function syncPushSubscriptionSilentlyIfGranted(
 export interface ActivationResult {
   status: 'activated' | 'denied' | 'ios_home_screen_required' | 'unsupported';
   pushSubscribed: boolean;
+  pushError?: string;
   optInAt?: string;
 }
 
 /**
- * Mandatory first-time activation flow triggered from the Citizen Notification Gate:
- * 1. Unlocks Web Audio API chime in user gesture.
- * 2. Requests OS/Browser Notification permission.
- * 3. Registers Service Worker + Web Push subscription and binds to `citizen_push_subscriptions`.
- * 4. Persists `notificationsEnabled = true` permanently on `citizens/{uid}`.
+ * Activation flow triggered from Citizen Notification Gate or in-page lock-screen bar:
+ * 1. Checks iOS Safari non-PWA restriction early.
+ * 2. Unlocks Web Audio API chime in user gesture.
+ * 3. Requests OS/Browser Notification permission.
+ * 4. Registers Service Worker + Web Push subscription and binds to `citizen_push_subscriptions`.
+ * 5. Persists `notificationsEnabled = true` on `citizens/{uid}`.
  */
 export async function activateCitizenNotificationsComplete(
   citizen: CitizenProfile,
   knownVapidKey?: string,
+  options?: { allowInAppOnlyOnIos?: boolean },
 ): Promise<ActivationResult> {
   await unlockNotificationAudio();
 
+  if (isIosDevice() && !isStandalonePwa() && !options?.allowInAppOnlyOnIos) {
+    return {
+      status: 'ios_home_screen_required',
+      pushSubscribed: false,
+      pushError: 'IOS_HOME_SCREEN_REQUIRED',
+    };
+  }
+
   if (typeof window === 'undefined' || !('Notification' in window)) {
-    if (isIosDevice() && !isStandalonePwa()) {
-      return { status: 'ios_home_screen_required', pushSubscribed: false };
-    }
     const optInAt = await saveCitizenNotificationOptIn(citizen.uid);
-    return { status: 'unsupported', pushSubscribed: false, optInAt };
+    return {
+      status: 'unsupported',
+      pushSubscribed: false,
+      pushError: 'BROWSER_NOTIFICATIONS_UNSUPPORTED',
+      optInAt,
+    };
   }
 
   let permission: NotificationPermission = Notification.permission;
@@ -205,17 +316,24 @@ export async function activateCitizenNotificationsComplete(
   }
 
   if (permission !== 'granted') {
-    return { status: 'denied', pushSubscribed: false };
+    return { status: 'denied', pushSubscribed: false, pushError: 'PERMISSION_DENIED' };
   }
 
   let pushSubscribed = false;
+  let pushError: string | undefined;
+
   try {
     const vapidKey = await fetchPublicVapidKey(knownVapidKey);
-    if (vapidKey) {
-      pushSubscribed = await subscribeBrowserPushForCitizen(citizen, vapidKey);
+    if (!vapidKey) {
+      pushError = 'VAPID_KEY_MISSING';
+    } else {
+      const outcome = await subscribeBrowserPushForCitizen(citizen, vapidKey);
+      pushSubscribed = outcome.ok;
+      pushError = outcome.reason;
     }
-  } catch {
+  } catch (err) {
     pushSubscribed = false;
+    pushError = err instanceof Error ? err.message : 'PUSH_SUBSCRIBE_FAILED';
   }
 
   const optInAt = await saveCitizenNotificationOptIn(citizen.uid);
@@ -224,6 +342,90 @@ export async function activateCitizenNotificationsComplete(
   return {
     status: 'activated',
     pushSubscribed,
+    pushError,
     optInAt,
   };
+}
+
+/**
+ * Verifies real lock-screen / OS notification tray display on the current phone.
+ * Tries end-to-end Web Push self-test first when available, and guarantees local SW
+ * notification verification so the user immediately confirms OS alerts work on this device.
+ */
+export async function sendSelfTestDeviceNotification(
+  citizen: CitizenProfile,
+  knownVapidKey?: string,
+): Promise<{ ok: boolean; mode: 'webpush' | 'service_worker'; detail?: string }> {
+  await unlockNotificationAudio();
+  if (!isPushSupported() || Notification.permission !== 'granted') {
+    return { ok: false, mode: 'service_worker', detail: 'PERMISSION_NOT_GRANTED' };
+  }
+
+  const reg = await registerPortalServiceWorker();
+  if (!reg) {
+    return { ok: false, mode: 'service_worker', detail: 'SW_UNAVAILABLE' };
+  }
+  const readyReg = await waitForActiveServiceWorker(reg);
+
+  // Ensure subscription is fresh on this device
+  const vapidKey = await fetchPublicVapidKey(knownVapidKey);
+  if (vapidKey) {
+    await subscribeBrowserPushForCitizen(citizen, vapidKey).catch(() => undefined);
+  }
+
+  // Try real encrypted Web Push round-trip via /api/push-dispatch when supported
+  try {
+    const sub = await readyReg.pushManager.getSubscription();
+    const user = auth.currentUser;
+    if (sub && user) {
+      const json = sub.toJSON();
+      const idToken = await user.getIdToken();
+      if (json.endpoint && json.keys?.p256dh && json.keys?.auth && idToken) {
+        const res = await fetch('/api/push-dispatch', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            action: 'self-test',
+            subscription: {
+              endpoint: json.endpoint,
+              keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+            },
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          needsLocalFallback?: boolean;
+          error?: string;
+        } | null;
+        if (res.ok && data?.ok) {
+          await playRoyalNotificationSound().catch(() => undefined);
+          return { ok: true, mode: 'webpush' };
+        }
+        if (res.ok && data && !data.needsLocalFallback && data.error) {
+          return { ok: false, mode: 'webpush', detail: data.error };
+        }
+      }
+    }
+  } catch {
+    // Fall through cleanly to local SW notification test
+  }
+
+  await readyReg.showNotification('🔔 اختبار تنبيه قفل الشاشة · حركة الصادقون', {
+    body: 'تنبيهات هذا الهاتف جاهزة وستصل الإشعارات الرسمية بالصوت والتفاصيل.',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    dir: 'rtl',
+    lang: 'ar',
+    tag: `local-test-${Date.now()}`,
+    renotify: true,
+    silent: false,
+    vibrate: [240, 120, 260],
+    data: { url: '/?tab=notifications' },
+  } as NotificationOptions);
+  await playRoyalNotificationSound().catch(() => undefined);
+
+  return { ok: true, mode: 'service_worker' };
 }

@@ -3548,6 +3548,7 @@ export async function sendPortalNotificationAdmin(input: {
   failedCount: number;
   targetDevices: number;
   pushWarning?: string;
+  sampleErrors?: string[];
 }> {
   const user = auth.currentUser;
   if (!user) throw new Error('ADMIN_NOT_SIGNED_IN');
@@ -3634,6 +3635,7 @@ export async function sendPortalNotificationAdmin(input: {
   let deliveredCount = 0;
   let failedCount = 0;
   let pushWarning: string | undefined;
+  let sampleErrors: string[] | undefined;
 
   if (subscriptions.length > 0) {
     try {
@@ -3677,6 +3679,9 @@ export async function sendPortalNotificationAdmin(input: {
       if (res.ok && dispatchData?.ok) {
         deliveredCount = Number(dispatchData.sent || 0);
         failedCount = Number(dispatchData.failed || 0);
+        if (Array.isArray(dispatchData.sampleErrors) && dispatchData.sampleErrors.length > 0) {
+          sampleErrors = dispatchData.sampleErrors;
+        }
 
         if (deliveredCount > 0) {
           await updateDoc(doc(db, 'portal_notifications', notifId), {
@@ -3696,8 +3701,8 @@ export async function sendPortalNotificationAdmin(input: {
           );
         }
 
-        if (deliveredCount === 0 && failedCount > 0 && dispatchData.sampleErrors?.length) {
-          pushWarning = dispatchData.sampleErrors[0];
+        if (failedCount > 0 && sampleErrors?.length) {
+          pushWarning = sampleErrors[0];
         }
       } else {
         pushWarning = dispatchData?.error || `HTTP_${res.status}`;
@@ -3719,6 +3724,7 @@ export async function sendPortalNotificationAdmin(input: {
     failedCount,
     targetDevices: subscriptions.length,
     pushWarning,
+    sampleErrors,
   };
 }
 

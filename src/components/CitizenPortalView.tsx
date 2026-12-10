@@ -48,6 +48,11 @@ import {
 } from '../lib/portal-firestore';
 import { optimizeCitizenAvatarFile } from '../data/portalAssets';
 import { playRoyalNotificationSound, unlockNotificationAudio } from '../lib/notificationSound';
+import {
+  activateCitizenNotificationsComplete,
+  getBrowserNotificationPermission,
+  sendSelfTestDeviceNotification,
+} from '../lib/pushNotifications';
 import { usePWAInstall } from '../lib/usePWAInstall';
 import type {
   CitizenProfile,
@@ -81,6 +86,9 @@ interface Props {
   notifLastReadIso?: string;
   unreadNotificationsCount?: number;
   browserPushReady?: boolean;
+  devicePushChecked?: boolean;
+  vapidPublicKey?: string;
+  onBrowserPushStatusChanged?: (ready: boolean, optInAt?: string) => void;
   requestedProfileTab?: CitizenProfileTab | null;
   onRequestedProfileTabHandled?: () => void;
   onMarkNotificationsRead?: () => void;
@@ -114,6 +122,9 @@ export function CitizenPortalView({
   notifLastReadIso = '',
   unreadNotificationsCount = 0,
   browserPushReady = false,
+  devicePushChecked = false,
+  vapidPublicKey,
+  onBrowserPushStatusChanged,
   requestedProfileTab = null,
   onRequestedProfileTabHandled,
   onMarkNotificationsRead,
@@ -136,6 +147,10 @@ export function CitizenPortalView({
   const [loginError, setLoginError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [linkingPush, setLinkingPush] = useState(false);
+  const [testingDevicePush, setTestingDevicePush] = useState(false);
+  const [deviceRecoveryNote, setDeviceRecoveryNote] = useState('');
+  const [dismissedDeviceStrip, setDismissedDeviceStrip] = useState(false);
 
   // Signed-in workspace navigation state
   const [profileTab, setProfileTab] = useState<CitizenProfileTab>('services');
@@ -438,6 +453,66 @@ export function CitizenPortalView({
       onNotice('تعذر إزالة الصورة الشخصية حالياً.');
     } finally {
       setUploadingPhoto(false);
+    }
+  };
+
+  const handleLinkThisPhonePush = async () => {
+    if (!citizen || linkingPush) return;
+    setLinkingPush(true);
+    setDeviceRecoveryNote('');
+    try {
+      const res = await activateCitizenNotificationsComplete(
+        citizen,
+        vapidPublicKey,
+      );
+      if (res.status === 'ios_home_screen_required') {
+        setDeviceRecoveryNote(
+          'على أجهزة آيفون يجب إضافة البوابة إلى الشاشة الرئيسية عبر زر المشاركة في Safari أولاً، ثم فتحها من الأيقونة الجديدة والضغط على تفعيل.',
+        );
+        onRequestAppInstall?.();
+        return;
+      }
+      if (res.status === 'denied') {
+        setDeviceRecoveryNote(
+          'المتصفح يحظر الإشعارات لهذا الموقع. افتح إعدادات الموقع (أيقونة القفل أعلى المتصفح) واجعل «الإشعارات» على خيار السماح.',
+        );
+        return;
+      }
+      if (res.pushSubscribed) {
+        onBrowserPushStatusChanged?.(true, res.optInAt);
+        setDeviceRecoveryNote('');
+        onNotice('تم ربط هذا الهاتف بنجاح! ستصلك الإشعارات بالصوت حتى والهاتف مغلق.');
+      } else {
+        onBrowserPushStatusChanged?.(false, res.optInAt);
+        setDeviceRecoveryNote(
+          res.pushError === 'VAPID_KEY_MISSING'
+            ? 'مفتاح الإشعارات المركزي (VAPID) غير مهيأ على الخادم بعد. تواصل مع الإدارة لتحديث لوحة التحكم ثم أعد الضغط.'
+            : 'تعذر ربط هذا الهاتف بخدمة الإشعارات. تأكد من فتح الموقع في متصفح Chrome أو تثبيت التطبيق ثم أعد المحاولة.',
+        );
+      }
+    } finally {
+      setLinkingPush(false);
+    }
+  };
+
+  const handleSendTestLockScreenPush = async () => {
+    if (!citizen || testingDevicePush) return;
+    setTestingDevicePush(true);
+    try {
+      const res = await sendSelfTestDeviceNotification(citizen, vapidPublicKey);
+      if (res.ok) {
+        onNotice(
+          res.mode === 'webpush'
+            ? 'تم إرسال إشعار اختبار عبر الخادم إلى شاشة قفل هذا الهاتف!'
+            : 'تم إرسال تنبيه اختبار فوري إلى شريط إشعارات هذا الهاتف بنجاح.',
+        );
+      } else {
+        onNotice('يرجى السماح بالإشعارات وربط هذا الهاتف أولاً قبل الاختبار.');
+      }
+    } catch {
+      onNotice('تعذر إرسال تنبيه الاختبار على هذا المتصفح.');
+    } finally {
+      setTestingDevicePush(false);
     }
   };
 
@@ -1014,6 +1089,64 @@ export function CitizenPortalView({
         </div>
       </section>
 
+      {/* Per-device Lock-Screen Readiness Strip (non-blocking) */}
+      {devicePushChecked && !browserPushReady && !dismissedDeviceStrip && (
+        <aside className="citizen-push-recovery-strip no-print" role="status">
+          <div className="citizen-push-recovery-copy">
+            <div className="citizen-push-recovery-icon">
+              <Smartphone size={19} />
+            </div>
+            <div>
+              <strong>
+                {pwaInstall.showIosGuide
+                  ? 'لتلقي الإشعارات والهاتف مغلق على آيفون، أضف التطبيق للشاشة الرئيسية'
+                  : getBrowserNotificationPermission() === 'denied'
+                    ? 'إشعارات هذا الهاتف محظورة من إعدادات المتصفح'
+                    : 'هذا الهاتف غير مربوط بإشعارات قفل الشاشة بعد'}
+              </strong>
+              <small>
+                {deviceRecoveryNote ||
+                  (pwaInstall.showIosGuide
+                    ? 'اضغط زر المشاركة في Safari ثم «إضافة إلى الشاشة الرئيسية» وافتح البوابة من الأيقونة المثبتة.'
+                    : getBrowserNotificationPermission() === 'denied'
+                      ? 'اسمح بالإشعارات من أيقونة القفل/الإعدادات بجانب عنوان الموقع لتصلك التنبيهات خارج المتصفح.'
+                      : 'اضغط على زر التفعيل لربط هذا الجهاز واستقبال التنبيهات بالصوت حتى عند قفل الشاشة.')}
+              </small>
+            </div>
+          </div>
+          <div className="citizen-push-recovery-actions">
+            {pwaInstall.showIosGuide ? (
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => onRequestAppInstall?.()}
+              >
+                <Download size={14} />
+                <span>خطوات التثبيت</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-gold"
+                onClick={() => void handleLinkThisPhonePush()}
+                disabled={linkingPush}
+              >
+                <BellRing size={14} />
+                <span>{linkingPush ? 'جارٍ ربط الهاتف…' : 'تفعيل على هذا الهاتف'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-light"
+              onClick={() => setDismissedDeviceStrip(true)}
+              aria-label="إخفاء التنبيه مؤقتاً"
+            >
+              إخفاء
+            </button>
+          </div>
+        </aside>
+      )}
+
       {/* Main Segmented Workspace Tabs */}
       <div ref={workspaceRef} className="citizen-workspace">
         <div
@@ -1427,13 +1560,14 @@ export function CitizenPortalView({
                 <div>
                   <strong>
                     {citizen.notificationsEnabled && browserPushReady
-                      ? 'الإشعارات الصوتية والفورية مفعّلة دائماً على هذا الهاتف'
+                      ? 'هذا الهاتف مربوط بالكامل لإشعارات قفل الشاشة والخلفية'
                       : citizen.notificationsEnabled
-                        ? 'حسابك مفعّل لتلقي الإشعارات الرسمية'
+                        ? 'حسابك مفعّل، لكن هذا الهاتف يحتاج لربط قفل الشاشة'
                         : 'تنبيه: يرجى تفعيل الإشعارات لوصول التحديثات حتى والهاتف مغلق'}
                   </strong>
                   <small>
-                    تصلك إشعارات التعيينات، التسجيل الجديد، قطع الأراضي، وجميع التقديمات بالصوت والتفاصيل الكاملة.
+                    {deviceRecoveryNote ||
+                      'تصلك إشعارات التعيينات، التسجيل الجديد، قطع الأراضي، وجميع التقديمات بالصوت والتفاصيل الكاملة.'}
                   </small>
                 </div>
               </div>
@@ -1454,21 +1588,39 @@ export function CitizenPortalView({
                   <span>تجربة الصوت</span>
                 </button>
 
-                {(!citizen.notificationsEnabled || !browserPushReady) &&
-                  onOpenNotificationGate && (
-                    <button
-                      type="button"
-                      className="btn btn-gold"
-                      onClick={onOpenNotificationGate}
-                    >
-                      <BellRing size={15} />
-                      <span>
-                        {citizen.notificationsEnabled
-                          ? 'ربط هذا الهاتف بالإشعارات'
+                {browserPushReady ? (
+                  <button
+                    type="button"
+                    className="btn btn-outline-dark"
+                    onClick={() => void handleSendTestLockScreenPush()}
+                    disabled={testingDevicePush}
+                  >
+                    <Smartphone size={15} />
+                    <span>
+                      {testingDevicePush ? 'جارٍ الإرسال…' : 'اختبار إشعار قفل الشاشة'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() =>
+                      citizen.notificationsEnabled || !onOpenNotificationGate
+                        ? void handleLinkThisPhonePush()
+                        : onOpenNotificationGate()
+                    }
+                    disabled={linkingPush}
+                  >
+                    <BellRing size={15} />
+                    <span>
+                      {linkingPush
+                        ? 'جارٍ الربط…'
+                        : citizen.notificationsEnabled
+                          ? 'ربط هذا الهاتف بقفل الشاشة'
                           : 'تفعيل الإشعارات الدائمة'}
-                      </span>
-                    </button>
-                  )}
+                    </span>
+                  </button>
+                )}
 
                 {!pwaInstall.isInstalled && (
                   <button

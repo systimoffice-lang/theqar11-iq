@@ -127,6 +127,7 @@ export default function App() {
   const [showNotificationGateModal, setShowNotificationGateModal] = useState(false);
   const [notifGateDismissed, setNotifGateDismissed] = useState(false);
   const [browserPushReady, setBrowserPushReady] = useState(false);
+  const [devicePushChecked, setDevicePushChecked] = useState(false);
   const [requestedCitizenTab, setRequestedCitizenTab] = useState<CitizenProfileTab | null>(null);
   const requestedCitizenTabRef = useRef<CitizenProfileTab | null>(null);
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
@@ -250,6 +251,8 @@ export default function App() {
           requestedCitizenTabRef.current = 'notifications';
           setRequestedCitizenTab('notifications');
           setTab((curr) => (curr === 'citizen' ? curr : 'citizen'));
+        } else if (data.type === 'PORTAL_PUSH_SUBSCRIPTION_CHANGED') {
+          window.dispatchEvent(new CustomEvent('alsadiqoon:resync-push'));
         }
       };
       navigator.serviceWorker.addEventListener('message', onSwMessage);
@@ -269,6 +272,8 @@ export default function App() {
         setCitizenNotifications([]);
         setShowNotificationGateModal(false);
         setNotifGateDismissed(false);
+        setBrowserPushReady(false);
+        setDevicePushChecked(false);
         return;
       }
 
@@ -330,6 +335,7 @@ export default function App() {
       notificationsHydratedRef.current = false;
       setCitizenNotifications([]);
       setBrowserPushReady(false);
+      setDevicePushChecked(false);
       return undefined;
     }
 
@@ -346,16 +352,35 @@ export default function App() {
     };
     window.addEventListener('pointerdown', onFirstGesture, { once: true });
 
-    void hasActivePushSubscriptionOnDevice().then(setBrowserPushReady);
+    const verifyAndSyncDevicePush = async () => {
+      try {
+        const synced = await syncPushSubscriptionSilentlyIfGranted(
+          citizenProfile,
+          settings.vapidPublicKey,
+        );
+        if (synced) {
+          setBrowserPushReady(true);
+        } else {
+          const active = await hasActivePushSubscriptionOnDevice();
+          setBrowserPushReady(active);
+        }
+      } finally {
+        setDevicePushChecked(true);
+      }
+    };
 
-    if (citizenProfile.notificationsEnabled) {
-      void syncPushSubscriptionSilentlyIfGranted(
-        citizenProfile,
-        settings.vapidPublicKey,
-      ).then((synced) => {
-        if (synced) setBrowserPushReady(true);
-      });
-    }
+    void verifyAndSyncDevicePush();
+
+    const onVisibilityOrResync = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyAndSyncDevicePush();
+      }
+    };
+    const onCustomResync = () => {
+      void verifyAndSyncDevicePush();
+    };
+    document.addEventListener('visibilitychange', onVisibilityOrResync);
+    window.addEventListener('alsadiqoon:resync-push', onCustomResync);
 
     seenNotificationIdsRef.current.clear();
     notificationsHydratedRef.current = false;
@@ -404,6 +429,8 @@ export default function App() {
 
     return () => {
       window.removeEventListener('pointerdown', onFirstGesture);
+      document.removeEventListener('visibilitychange', onVisibilityOrResync);
+      window.removeEventListener('alsadiqoon:resync-push', onCustomResync);
       unsubNotifs();
     };
   }, [
@@ -1243,6 +1270,23 @@ export default function App() {
           notifLastReadIso={notifLastReadIso}
           unreadNotificationsCount={unreadNotificationsCount}
           browserPushReady={browserPushReady}
+          devicePushChecked={devicePushChecked}
+          vapidPublicKey={settings.vapidPublicKey}
+          onBrowserPushStatusChanged={(ready, optInAt) => {
+            setBrowserPushReady(ready);
+            setDevicePushChecked(true);
+            if (optInAt) {
+              setCitizenProfile((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      notificationsEnabled: true,
+                      notificationsOptInAt: optInAt,
+                    }
+                  : prev,
+              );
+            }
+          }}
           requestedProfileTab={requestedCitizenTab}
           onRequestedProfileTabHandled={() => {
             requestedCitizenTabRef.current = null;

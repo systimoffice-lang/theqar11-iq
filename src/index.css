@@ -4551,6 +4551,59 @@ th {
   flex-shrink: 0;
 }
 
+.citizen-push-recovery-strip {
+  background: linear-gradient(135deg, #fffaf0 0%, #f8eed3 100%);
+  border: 1px solid #d7b863;
+  border-radius: 14px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.citizen-push-recovery-copy {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.citizen-push-recovery-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: #064032;
+  color: #f4d883;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.citizen-push-recovery-copy strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #083b2f;
+}
+
+.citizen-push-recovery-copy small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #556a5f;
+  margin-top: 2px;
+}
+
+.citizen-push-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .citizen-notif-feed {
   display: grid;
   gap: 16px;

@@ -171,6 +171,75 @@ async function verifyAdminCaller(
   };
 }
 
+async function verifyActivePortalUser(
+  request: Request,
+  env: PushEnv,
+): Promise<{ uid: string; idToken: string } | null> {
+  const authHeader = request.headers.get('Authorization') || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+  const idToken = match[1].trim();
+  if (idToken.length < 20) return null;
+
+  const { apiKey, projectId, databaseId } = getFirebaseIds(env);
+  if (!apiKey || !projectId) return null;
+
+  const lookupRes = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    },
+  ).catch(() => null);
+
+  if (!lookupRes || !lookupRes.ok) return null;
+  const lookupJson = (await lookupRes.json().catch(() => null)) as {
+    users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+  } | null;
+
+  const user = lookupJson?.users?.[0];
+  if (!user?.localId) return null;
+
+  if (
+    (user.email || '').toLowerCase() === BOOTSTRAP_OWNER_EMAIL &&
+    user.emailVerified === true
+  ) {
+    return { uid: user.localId, idToken };
+  }
+
+  const [citRes, admRes] = await Promise.all([
+    fetch(
+      firestoreDocUrl(projectId, databaseId, `citizens/${encodeURIComponent(user.localId)}`),
+      { headers: { Authorization: `Bearer ${idToken}` } },
+    ).catch(() => null),
+    fetch(
+      firestoreDocUrl(projectId, databaseId, `admins/${encodeURIComponent(user.localId)}`),
+      { headers: { Authorization: `Bearer ${idToken}` } },
+    ).catch(() => null),
+  ]);
+
+  if (citRes && citRes.ok) {
+    const citDoc = (await citRes.json().catch(() => null)) as {
+      fields?: Record<string, Record<string, unknown>>;
+    } | null;
+    if (extractFirestoreString(citDoc?.fields?.status) === 'فعال') {
+      return { uid: user.localId, idToken };
+    }
+  }
+
+  if (admRes && admRes.ok) {
+    const admDoc = (await admRes.json().catch(() => null)) as {
+      fields?: Record<string, Record<string, unknown>>;
+    } | null;
+    if (extractFirestoreBool(admDoc?.fields?.active)) {
+      return { uid: user.localId, idToken };
+    }
+  }
+
+  return null;
+}
+
 async function loadPublicVapidKeyFromFirestore(env: PushEnv): Promise<string> {
   const { projectId, databaseId } = getFirebaseIds(env);
   if (!projectId) return '';
@@ -422,6 +491,7 @@ export const onRequest = async (context: {
 
   const body = (await request.json().catch(() => null)) as {
     action?: string;
+    subscription?: WebPushSubscriptionInput;
     subscriptions?: WebPushSubscriptionInput[];
     payload?: {
       notificationId?: string;
@@ -444,6 +514,73 @@ export const onRequest = async (context: {
     const envPub = String(env.VAPID_PUBLIC_KEY || '').trim();
     const publicKey = envPub || (await loadPublicVapidKeyFromFirestore(env));
     return jsonResponse({ ok: Boolean(publicKey), publicKey });
+  }
+
+  if (body.action === 'self-test') {
+    const caller = await verifyActivePortalUser(request, env);
+    if (!caller) {
+      return jsonResponse({ ok: false, error: 'AUTH_REQUIRED' }, 403);
+    }
+
+    const sub = body.subscription;
+    if (
+      !sub ||
+      !sub.endpoint ||
+      !sub.keys?.p256dh ||
+      !sub.keys?.auth ||
+      !isAllowedPushEndpoint(sub.endpoint)
+    ) {
+      return jsonResponse({ ok: false, error: 'INVALID_SUBSCRIPTION' }, 400);
+    }
+
+    // Resolve existing VAPID pair from env or Firestore `push_secrets` using caller token?
+    // Note: citizens cannot read `push_secrets`, so env or admin must already have keys,
+    // wait: if env keys aren't set, citizens cannot read `push_secrets` directly via their own token.
+    // Let's handle env keys first, otherwise check if caller is an admin via resolveOrProvisionVapidKeys.
+    const envPub = String(env.VAPID_PUBLIC_KEY || '').trim();
+    const envPriv = String(env.VAPID_PRIVATE_KEY || '').trim();
+    let keys: VapidKeyPairRaw | null = envPub && envPriv ? { publicKey: envPub, privateKey: envPriv } : null;
+    if (!keys) {
+      const adminCaller = await verifyAdminCaller(request, env);
+      if (adminCaller) {
+        const res = await resolveOrProvisionVapidKeys(env, adminCaller);
+        keys = res.keys;
+      }
+    }
+    if (!keys) {
+      return jsonResponse({
+        ok: false,
+        needsLocalFallback: true,
+        error: 'SERVER_VAPID_SECRET_ENV_NOT_SET',
+      });
+    }
+
+    const subject = String(env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();
+    const outcome = await sendWebPushMessage(
+      sub,
+      {
+        notificationId: `selftest_${Date.now()}`,
+        title: '🔔 اختبار إشعار قفل الشاشة · حركة الصادقون',
+        body: 'تم التأكد بنجاح من وصول الإشعارات الصوتية إلى هذا الهاتف حتى لو كان مغلقاً.',
+        category: 'urgent',
+        categoryLabel: 'اختبار فوري',
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        url: '/?tab=notifications',
+        sound: true,
+        soundEnabled: true,
+        timestamp: new Date().toISOString(),
+      },
+      keys,
+      subject,
+    );
+
+    return jsonResponse({
+      ok: outcome.ok,
+      status: outcome.status,
+      expired: outcome.expired === true,
+      error: outcome.error,
+    });
   }
 
   const admin = await verifyAdminCaller(request, env);

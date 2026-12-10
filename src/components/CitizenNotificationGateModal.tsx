@@ -22,6 +22,19 @@ interface Props {
   onNotice: (msg: string) => void;
 }
 
+function explainPushFailureReason(code?: string): string {
+  if (!code || code === 'VAPID_KEY_MISSING') {
+    return 'مفتاح الإشعارات المركزي (VAPID) غير متاح بعد في الخادم — تواصل مع الإدارة لفتح لوحة الإدارة وتحديث تهيئة الخادم، أو أعد المحاولة بعد قليل.';
+  }
+  if (code === 'SW_UNAVAILABLE') {
+    return 'تعذر تشغيل خدمة الخلفية (Service Worker) في هذا المتصفح. جرّب فتح الموقع عبر متصفح Chrome أو تثبيت التطبيق.';
+  }
+  if (code === 'FIRESTORE_SUBSCRIPTION_SAVE_FAILED') {
+    return 'تعذر حفظ ربط الهاتف في قاعدة البيانات. تحقق من الاتصال ثم أعد المحاولة.';
+  }
+  return 'تم منح الإذن ولكن تعذر إكمال تسجيل الهاتف لدى مزوّد التنبيهات (تحقق من الاتصال أو جرّب متصفح Chrome).';
+}
+
 export function CitizenNotificationGateModal({
   citizen,
   vapidPublicKey,
@@ -30,8 +43,9 @@ export function CitizenNotificationGateModal({
   onNotice,
 }: Props) {
   const [submitting, setSubmitting] = useState(false);
+  const [pushDiagnosticError, setPushDiagnosticError] = useState('');
   const [phase, setPhase] = useState<
-    'prompt' | 'denied' | 'ios_home_screen_required'
+    'prompt' | 'denied' | 'ios_home_screen_required' | 'push_incomplete'
   >('prompt');
 
   useEffect(() => {
@@ -47,6 +61,7 @@ export function CitizenNotificationGateModal({
   const handleActivate = async () => {
     if (submitting) return;
     setSubmitting(true);
+    setPushDiagnosticError('');
     try {
       const result = await activateCitizenNotificationsComplete(
         citizen,
@@ -65,9 +80,16 @@ export function CitizenNotificationGateModal({
       }
 
       const nowIso = result.optInAt || new Date().toISOString();
+      if (!result.pushSubscribed && result.status === 'activated') {
+        setPushDiagnosticError(explainPushFailureReason(result.pushError));
+        setPhase('push_incomplete');
+        onNotice('تم تفعيل الإشعارات داخل البوابة، لكن ربط قفل الشاشة لهذا الهاتف لم يكتمل بعد.');
+        return;
+      }
+
       onNotice(
         result.pushSubscribed
-          ? 'تم تفعيل الإشعارات الصوتية والفورية بشكل دائم لحسابك وهاتفك.'
+          ? 'تم تفعيل الإشعارات الصوتية والفورية بشكل دائم لحسابك وهاتفك حتى عند قفل الشاشة.'
           : 'تم تفعيل إشعارات البوابة داخل حسابك بنجاح.',
       );
       onActivated(nowIso);
@@ -169,8 +191,19 @@ export function CitizenNotificationGateModal({
                 لكي تصلك الإشعارات والهاتف مغلق على iPhone، اضغط على زر{' '}
                 <Share size={13} style={{ display: 'inline', verticalAlign: 'middle' }} />{' '}
                 <b>المشاركة</b> في أسفل Safari ثم اختر{' '}
-                <b>«إضافة إلى الشاشة الرئيسية» (Add to Home Screen)</b>.
+                <b>«إضافة إلى الشاشة الرئيسية» (Add to Home Screen)</b>، ثم افتح التطبيق
+                من الأيقونة الجديدة واضغط تفعيل.
               </p>
+            </div>
+          </div>
+        )}
+
+        {phase === 'push_incomplete' && (
+          <div className="notif-gate-help-box" role="alert">
+            <AlertTriangle size={18} />
+            <div>
+              <strong>تنبيهات البوابة مفعّلة، لكن ربط قفل الشاشة لم يكتمل</strong>
+              <p>{pushDiagnosticError}</p>
             </div>
           </div>
         )}
@@ -182,13 +215,19 @@ export function CitizenNotificationGateModal({
             onClick={() => void handleActivate()}
             disabled={submitting}
           >
-            {phase === 'denied' ? <RefreshCw size={18} /> : <BellRing size={18} />}
+            {phase === 'denied' || phase === 'push_incomplete' ? (
+              <RefreshCw size={18} />
+            ) : (
+              <BellRing size={18} />
+            )}
             <span>
               {submitting
                 ? 'جارٍ تفعيل الإشعارات الدائمة…'
                 : phase === 'denied'
                   ? 'لقد سمحت بالإشعارات — تحقق واستمر'
-                  : 'تفعيل الإشعارات الدائمة الآن'}
+                  : phase === 'push_incomplete'
+                    ? 'إعادة محاولة ربط هذا الهاتف بقفل الشاشة'
+                    : 'تفعيل الإشعارات الدائمة الآن'}
             </span>
           </button>
 
@@ -202,6 +241,7 @@ export function CitizenNotificationGateModal({
                   const res = await activateCitizenNotificationsComplete(
                     citizen,
                     vapidPublicKey,
+                    { allowInAppOnlyOnIos: true },
                   );
                   onActivated(res.optInAt || new Date().toISOString());
                 } finally {
@@ -210,6 +250,16 @@ export function CitizenNotificationGateModal({
               }}
             >
               تفعيل تنبيهات الحساب داخل البوابة والمتابعة
+            </button>
+          )}
+
+          {phase === 'push_incomplete' && (
+            <button
+              type="button"
+              className="btn btn-outline-dark"
+              onClick={() => onActivated(new Date().toISOString())}
+            >
+              المتابعة داخل البوابة حالياً
             </button>
           )}
 

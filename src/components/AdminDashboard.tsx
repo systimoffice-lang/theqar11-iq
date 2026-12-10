@@ -701,7 +701,17 @@ export function AdminDashboard({
       setStatWidgets(wdgs);
       setAuditLogs(logs);
       void refreshStatWidgetCounts(wdgs);
-      void ensureServerVapidPublicKeyAdmin();
+      if (
+        isSuperAdminProfile(admin) ||
+        adminHasPermission(admin, 'notifications') ||
+        adminHasPermission(admin, 'settings')
+      ) {
+        void ensureServerVapidPublicKeyAdmin().then((pubKey) => {
+          if (pubKey && pubKey !== stgs?.vapidPublicKey) {
+            void onPortalDataChanged();
+          }
+        });
+      }
     } catch (error) {
       onNotice(
         'تعذر تحميل بعض بيانات الإدارة: ' +
@@ -1104,7 +1114,9 @@ export function AdminDashboard({
         onNotice(
           outcome.pushDelivered > 0
             ? `تم تحديث الحالة إلى «${status}» وإرسال إشعار صوتي فوري للمواطن (${outcome.pushDelivered} جهاز).`
-            : `تم تحديث الحالة إلى «${status}» وإرسال الإشعار الصوتي لملف المواطن.`,
+            : outcome.pushWarning
+              ? `تم تحديث الحالة إلى «${status}» وإشعار حساب المواطن (تعذر دفع قفل الشاشة: ${outcome.pushWarning}).`
+              : `تم تحديث الحالة إلى «${status}» وإرسال الإشعار الصوتي لملف المواطن (الهاتف غير مربوط بقفل الشاشة بعد).`,
         );
       } else {
         onNotice(

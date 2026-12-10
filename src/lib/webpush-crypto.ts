@@ -132,6 +132,14 @@ export async function buildVapidAuthHeader(
   const audience = `${parsedUrl.protocol}//${parsedUrl.host}`;
   const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
 
+  const rawSub = String(subject || '').trim();
+  const safeSub =
+    rawSub.startsWith('mailto:') || rawSub.startsWith('https://')
+      ? rawSub
+      : rawSub.includes('@')
+        ? `mailto:${rawSub}`
+        : 'mailto:notifications@alsadiqoon.iq';
+
   const headerB64 = base64UrlEncode(
     textEncoder.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })),
   );
@@ -140,7 +148,7 @@ export async function buildVapidAuthHeader(
       JSON.stringify({
         aud: audience,
         exp,
-        sub: subject || 'mailto:notifications@alsadiqoon.iq',
+        sub: safeSub,
       }),
     ),
   );
@@ -341,7 +349,7 @@ export async function sendWebPushMessage(
         Authorization: authorization,
         'Content-Encoding': 'aes128gcm',
         'Content-Type': 'application/octet-stream',
-        TTL: '2419200',
+        TTL: '604800',
         Urgency: 'high',
       },
       body: toArrayBuffer(bodyBytes),
@@ -352,14 +360,15 @@ export async function sendWebPushMessage(
     }
 
     if (res.status === 404 || res.status === 410) {
-      return { ok: false, status: res.status, expired: true, error: 'SUBSCRIPTION_EXPIRED' };
+      return { ok: false, status: res.status, expired: true, error: `HTTP_${res.status}:SUBSCRIPTION_EXPIRED` };
     }
 
     const errText = await res.text().catch(() => '');
+    const cleanErr = errText.replace(/\s+/g, ' ').trim().slice(0, 140);
     return {
       ok: false,
       status: res.status,
-      error: errText.slice(0, 180) || `HTTP_${res.status}`,
+      error: cleanErr ? `HTTP_${res.status}:${cleanErr}` : `HTTP_${res.status}`,
     };
   } catch (err) {
     return {

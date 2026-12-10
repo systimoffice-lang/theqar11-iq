@@ -120,6 +120,7 @@ export function AdminNotificationsTab({
     targetDevices: number;
     failedCount: number;
     pushWarning?: string;
+    sampleErrors?: string[];
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -160,6 +161,16 @@ export function AdminNotificationsTab({
     () => citizens.filter((c) => c.notificationsEnabled).length,
     [citizens],
   );
+
+  const deviceCountByCitizenUid = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const sub of subscriptions) {
+      if (sub.citizenUid) {
+        map.set(sub.citizenUid, (map.get(sub.citizenUid) || 0) + 1);
+      }
+    }
+    return map;
+  }, [subscriptions]);
 
   const activeCitizens = useMemo(
     () => citizens.filter((c) => c.status === 'فعال'),
@@ -251,6 +262,7 @@ export function AdminNotificationsTab({
         targetDevices: res.targetDevices,
         failedCount: res.failedCount,
         pushWarning: res.pushWarning,
+        sampleErrors: res.sampleErrors,
       });
 
       void recordAdminAuditLog({
@@ -273,11 +285,19 @@ export function AdminNotificationsTab({
         void playRoyalNotificationSound();
       }
 
-      onNotice(
-        res.targetDevices > 0
-          ? `تم نشر الإشعار وإرساله إلى ${res.deliveredCount} جهاز مشترك بالصوت والتفاصيل.`
-          : 'تم نشر الإشعار في حسابات المواطنين بنجاح.',
-      );
+      if (res.deliveredCount > 0) {
+        onNotice(
+          `تم نشر الإشعار وإرساله إلى ${res.deliveredCount} من أصل ${res.targetDevices} جهاز مشترك بالصوت والتفاصيل.`,
+        );
+      } else if (res.targetDevices > 0) {
+        onNotice(
+          `حُفظ الإشعار في البوابة، لكن تعذر الدفع الخلفي للأجهزة (${res.pushWarning || 'تحقق من حالة خادم الدفع'}).`,
+        );
+      } else {
+        onNotice(
+          'تم نشر الإشعار داخل البوابة (لا توجد هواتف مربوطة بقفل الشاشة للمستهدفين حتى الآن).',
+        );
+      }
 
       setTitle('');
       setBody('');
@@ -435,11 +455,12 @@ export function AdminNotificationsTab({
               حُفظ الإشعار في حسابات المواطنين المستهدفين
               {lastReport.targetDevices > 0
                 ? ` · تم دفع الإشعار فورياً إلى ${lastReport.deliveredCount.toLocaleString('ar-IQ')} من أصل ${lastReport.targetDevices.toLocaleString('ar-IQ')} جهاز مشترك بالخلفية.`
-                : ' · سيصل لأجهزة المواطنين بمجرد تفعيلهم لاستقبال تنبيهات المتصفح.'}
+                : ' · لا توجد هواتف مربوطة بقفل الشاشة بعد (يحتاج المواطن لفتح البوابة والضغط على تفعيل الإشعارات على هاتفه، وعلى الآيفون إضافتها للشاشة الرئيسية).'}
             </p>
-            {lastReport.pushWarning && (
+            {(lastReport.pushWarning || (lastReport.sampleErrors && lastReport.sampleErrors.length > 0)) && (
               <p className="notif-dispatch-warning">
-                ملاحظة الدفع الخلفي: {lastReport.pushWarning}
+                ملاحظة الدفع الخلفي ({lastReport.failedCount} فشل):{' '}
+                {lastReport.sampleErrors?.join(' | ') || lastReport.pushWarning}
               </p>
             )}
           </div>
@@ -497,7 +518,7 @@ export function AdminNotificationsTab({
                 }
               >
                 <option value="all">
-                  جميع المواطنين الفعّالين ({activeCitizens.length})
+                  جميع المواطنين الفعّالين ({activeCitizens.length} · {subscriptions.length} جهاز مربوط)
                 </option>
                 <option value="citizen">مواطن محدد بالاسم أو الهاتف</option>
               </select>
@@ -521,11 +542,14 @@ export function AdminNotificationsTab({
                 onChange={(e) => setTargetCitizenUid(e.target.value)}
               >
                 <option value="">-- اختر المواطن --</option>
-                {filteredTargetCitizens.map((c) => (
-                  <option key={c.uid} value={c.uid}>
-                    {c.fullName} — {c.phone}
-                  </option>
-                ))}
+                {filteredTargetCitizens.map((c) => {
+                  const devCount = deviceCountByCitizenUid.get(c.uid) || 0;
+                  return (
+                    <option key={c.uid} value={c.uid}>
+                      {c.fullName} — {c.phone} ({devCount > 0 ? `${devCount} هاتف مربوط` : 'بدون هاتف مربوط'})
+                    </option>
+                  );
+                })}
               </select>
             </div>
           )}

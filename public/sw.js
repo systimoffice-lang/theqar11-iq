@@ -1,4 +1,4 @@
-/* Service Worker: حركة الصادقون - مجموعة المركز
+/* Service Worker: حركة الصادقون - مجموعة المركز (v2.4)
  * Handles background Web Push notifications (even when browser is closed or phone screen is locked),
  * rich notification display with absolute image URL & vibration/sound alert, and click-through navigation.
  */
@@ -97,53 +97,79 @@ self.addEventListener('push', (event) => {
     : cleanBody;
 
   const resolvedImage = resolveAbsoluteUrl(payload.image || payload.imageUrl);
+  const resolvedIcon = resolveAbsoluteUrl(payload.icon || '/pwa-192x192.png');
+  const resolvedBadge = resolveAbsoluteUrl(payload.badge || '/pwa-192x192.png');
   const wantSound = payload.sound !== false && payload.soundEnabled !== false;
   const targetUrl = payload.url || '/?tab=notifications';
+  const notifTag = String(payload.notificationId || '').trim() || `alsadiqoon-${Date.now()}`;
 
-  const notificationOptions = {
+  const sharedData = {
+    url: targetUrl,
+    notificationId: notifTag,
+    sound: wantSound,
+    title: cleanTitle,
+    body: cleanBody,
+    category: payload.category || 'general_services',
+    categoryLabel: badgeLabel,
+    image: resolvedImage || '',
+  };
+
+  // Build strict WebIDL-safe notification options (never set undefined properties;
+  // omit vibrate completely when silent: true so Chromium never throws TypeError).
+  const richOptions = {
     body: formattedBody,
-    icon: resolveAbsoluteUrl(payload.icon || '/pwa-192x192.png'),
-    badge: resolveAbsoluteUrl(payload.badge || '/pwa-192x192.png'),
-    image: resolvedImage,
+    icon: resolvedIcon,
+    badge: resolvedBadge,
     dir: 'rtl',
     lang: 'ar',
-    tag: payload.notificationId || 'alsadiqoon-alert',
+    tag: notifTag,
     renotify: true,
     requireInteraction: true,
     silent: !wantSound,
-    vibrate: wantSound ? [280, 120, 280, 120, 360] : undefined,
     timestamp: Date.now(),
     actions: [
       { action: 'open', title: 'عرض التفاصيل' },
       { action: 'close', title: 'إغلاق' },
     ],
-    data: {
-      url: targetUrl,
-      notificationId: payload.notificationId,
-      sound: wantSound,
-      title: cleanTitle,
-      body: cleanBody,
-      category: payload.category || 'general_services',
-      categoryLabel: badgeLabel,
-      image: resolvedImage || '',
-    },
+    data: sharedData,
   };
+  if (resolvedImage) {
+    richOptions.image = resolvedImage;
+  }
+  if (wantSound) {
+    richOptions.vibrate = [280, 120, 280, 120, 360];
+  }
+
+  const leanOptions = {
+    body: formattedBody,
+    icon: resolvedIcon,
+    badge: resolvedBadge,
+    dir: 'rtl',
+    lang: 'ar',
+    tag: notifTag,
+    renotify: true,
+    silent: !wantSound,
+    data: sharedData,
+  };
+  if (wantSound) {
+    leanOptions.vibrate = [240, 120, 260];
+  }
 
   const work = async () => {
     try {
-      await self.registration.showNotification(notifTitle, notificationOptions);
+      await self.registration.showNotification(notifTitle, richOptions);
     } catch {
-      // Fallback without actions/image on older browsers that restrict options
-      await self.registration.showNotification(notifTitle, {
-        body: formattedBody,
-        icon: resolveAbsoluteUrl('/pwa-192x192.png'),
-        dir: 'rtl',
-        lang: 'ar',
-        tag: payload.notificationId || 'alsadiqoon-alert',
-        renotify: true,
-        silent: !wantSound,
-        data: notificationOptions.data,
-      });
+      try {
+        await self.registration.showNotification(notifTitle, leanOptions);
+      } catch {
+        // Ultra-minimal fallback for strict/older mobile WebViews & iOS builds
+        await self.registration.showNotification(notifTitle, {
+          body: formattedBody,
+          icon: resolvedIcon,
+          tag: notifTag,
+          data: sharedData,
+        });
+      }
     }
 
     const openClients = await self.clients.matchAll({
@@ -204,15 +230,51 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 self.addEventListener('pushsubscriptionchange', (event) => {
-  event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clients) => {
-        for (const client of clientListOrEmpty(clients)) {
-          client.postMessage({ type: 'PORTAL_PUSH_SUBSCRIPTION_CHANGED' });
+  const renew = async () => {
+    try {
+      let appKey =
+        event.oldSubscription &&
+        event.oldSubscription.options &&
+        event.oldSubscription.options.applicationServerKey;
+
+      if (!appKey) {
+        const res = await fetch('/api/push-dispatch?action=vapid-public-key', {
+          cache: 'no-store',
+        }).catch(() => null);
+        if (res && res.ok) {
+          const data = await res.json().catch(() => null);
+          const keyStr = String((data && data.publicKey) || '').trim();
+          if (keyStr.length >= 20) {
+            const pad = '='.repeat((4 - (keyStr.length % 4)) % 4);
+            const b64 = (keyStr + pad).replace(/-/g, '+').replace(/_/g, '/');
+            const bin = atob(b64);
+            const buf = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+            appKey = buf;
+          }
         }
-      }),
-  );
+      }
+
+      if (appKey && self.registration && self.registration.pushManager) {
+        await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appKey,
+        });
+      }
+    } catch {
+      // Window sync will reconcile next time portal opens
+    }
+
+    const clients = await self.clients.matchAll({
+      type: 'window',
+      includeUncontrolled: true,
+    });
+    for (const client of clientListOrEmpty(clients)) {
+      client.postMessage({ type: 'PORTAL_PUSH_SUBSCRIPTION_CHANGED' });
+    }
+  };
+
+  event.waitUntil(renew());
 });
 
 self.addEventListener('message', (event) => {
